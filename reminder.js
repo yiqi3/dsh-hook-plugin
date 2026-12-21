@@ -167,11 +167,14 @@ export function installProgressGate(ctx, progressLimitCalls = PROGRESS_LIMIT_CAL
   ctx.on('agent/assistant-stream', ({ agent, frame }) => {
     if (!agent || isSubagent(agent) || frame.type !== 'chunk') return
     const chunk = frame.chunk
-    if (chunk.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text.trim() !== '') {
-      const state = stateOf(ctx, agent)
-      state.lastVisibleAt = Date.now()
-      state.silentCalls = 0
+    // Any streamed output (text or reasoning) shows the model is making progress; only visible text resets the silent-call gate.
+    if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') {
       renew(ctx, rootIdOf(ctx, agent), idleMs)
+      if (chunk.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text.trim() !== '') {
+        const state = stateOf(ctx, agent)
+        state.lastVisibleAt = Date.now()
+        state.silentCalls = 0
+      }
     }
   })
   ctx.on('tools/post-execute', async (exec, result, next) => {
@@ -193,11 +196,14 @@ export function installProgressGate(ctx, progressLimitCalls = PROGRESS_LIMIT_CAL
   })
   ctx.on('session/event', (session, event) => {
     if (!session || !event || event.type !== 'turn/end') return
-    const state = budgets.get(session.id)
+    if (isSubagent(session)) return
+    const rootId = idOf(session)
+    const state = budgets.get(rootId)
     if (state === undefined) return
-    if (treeAgents(ctx, session.id).some(agent => agent.status === 'running')) return
+    // The root turn is over (the premature-finish gate already holds it until subagents finish);
+    // a leftover timer here would append a stale timeout notice after the answer was delivered.
     if (state.timer !== undefined) clearTimeout(state.timer)
-    budgets.delete(session.id)
+    budgets.delete(rootId)
   })
   ctx.on('tools/pre-execute', async (exec, next) => {
     if (!exec.agent || exec.parent !== undefined) return next()
