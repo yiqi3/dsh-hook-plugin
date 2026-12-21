@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_RULES, evaluateRules, readRulesFile, resolveCwd, RULES_PATH, statMtime, validateRules } from './rules.js'
-import { GATES, installProgressGate } from './reminder.js'
+import { GATES, installProgressGate, installWikiFirstGate } from './reminder.js'
 
 export const name = 'rule-guard'
 export const inject = ['webServer', 'workingDirectory']
@@ -66,6 +66,7 @@ function writeRulesText(text) {
 }
 
 export function apply(ctx) {
+  installWikiFirstGate(ctx)
   installProgressGate(ctx)
   let enabled = loadEnabled()
   let cache = readRulesFile()

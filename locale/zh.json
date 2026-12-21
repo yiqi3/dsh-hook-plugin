@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Hook 强制约束",
-    "description": "在应用层强制拦截违规工具调用：16 条可开关规则 + 5 条始终生效的行为闸门。",
+    "description": "在应用层强制拦截违规工具调用：16 条可开关规则 + 6 条始终生效的行为闸门。",
     "detail": "docs/DETAIL.md"
   }
 }

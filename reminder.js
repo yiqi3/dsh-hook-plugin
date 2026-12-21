@@ -14,6 +14,7 @@ export const GATES = [
   { id: 'deadline-hard', title: '单条用户消息总硬顶 20 分钟', description: '无论进展如何，单条用户消息最多 20 分钟，到点判定失败并写入说明；同样不会打断正在运行的命令。主会话和所有子代理共用同一个计时。' },
   { id: 'subagent-pending', title: '子代理未完成不能提前收尾', description: '还有运行中的子代理时主会话想结束回合，会被送回提醒，要求等子代理完成并核实结果。' },
   { id: 'subagent-cap', title: '同时最多 4 个子代理', description: 'profile 的 maxActiveSubagents 限制为 4；除非用户主动要求调高。' },
+  { id: 'wiki-first-call', title: '每轮首次操作前先查知识库', description: '每条用户消息开始的新一轮里，第一次调用非知识库工具前必须先用 wiki 的 kb_* 工具查一次；run_code、skill、ask_user_question、timeline_* 与 wiki 工具本身放行，子代理不拦。' },
 ]
 
 /** Root-session id -> { lastVisibleAt, silentCalls, pendingResume, inFlight, deadlineAt, hardDeadlineAt, timer, expiredAt, expiredReason, lastUserId }. */
@@ -53,7 +54,7 @@ function rootIdOf(ctx, agent) {
 }
 
 function newState() {
-  return { lastVisibleAt: Date.now(), silentCalls: 0, pendingResume: false, inFlight: 0, deadlineAt: 0, hardDeadlineAt: 0, timer: undefined, expiredAt: 0, expiredReason: '', lastUserId: '' }
+  return { lastVisibleAt: Date.now(), silentCalls: 0, pendingResume: false, inFlight: 0, deadlineAt: 0, hardDeadlineAt: 0, timer: undefined, expiredAt: 0, expiredReason: '', lastUserId: '', wikiRequired: true, wikiTried: false, wikiDenials: 0 }
 }
 
 function stateOf(ctx, agent) {
@@ -131,6 +132,9 @@ function startBudget(ctx, agent, idleMs, hardMs, messageId = '') {
   state.expiredAt = 0
   state.expiredReason = ''
   state.lastUserId = messageId
+  state.wikiRequired = true
+  state.wikiTried = false
+  state.wikiDenials = 0
   armDeadline(ctx, rootId, state)
 }
 
@@ -144,6 +148,41 @@ function renew(ctx, rootId, idleMs) {
   armDeadline(ctx, rootId, state)
 }
 
+
+const WIKI_ALLOW_PREFIXES = ['timeline_']
+const WIKI_ALLOW_TOOLS = new Set(['skill', 'ask_user_question', 'run_code', 'cua_run_code'])
+
+/** 放行不需要先查知识库的工具：执行入口、技能加载、提问与任务计划，以及 wiki 工具本身。 */
+function wikiGateAllows(name) {
+  if (name.startsWith('mcp__wiki__')) return true
+  if (WIKI_ALLOW_TOOLS.has(name)) return true
+  return WIKI_ALLOW_PREFIXES.some(prefix => name.startsWith(prefix))
+}
+
+/** 安装「每轮首次操作前先用知识库」闸门：根调用与 PTC 内部调用都检查，子代理不拦。 */
+export function installWikiFirstGate(ctx) {
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    if (!exec.agent || isSubagent(exec.agent)) return next()
+    const state = stateOf(ctx, exec.agent)
+    if (state.expiredAt > 0 || !state.wikiRequired || state.wikiTried) return next()
+    if (exec.name.startsWith('mcp__wiki__')) {
+      state.wikiTried = true
+      return next()
+    }
+    if (wikiGateAllows(exec.name)) return next()
+    // PTC 下 kb_* 是程序内绑定的工具，顶层工具列表里不一定看得到；
+    // 每轮最多拦一次，拦过之后自动放行，既提醒到位又不会把本轮卡死。
+    if (state.wikiDenials >= 1) {
+      state.wikiTried = true
+      return next()
+    }
+    state.wikiDenials = 1
+    return {
+      kind: 'deny',
+      reason: `每轮首次操作前必须先用知识库：先调用 wiki 的 kb_context（没有 project_id 时先读当前仓库 .git/repo-wiki-project-id）或 kb_project 的 list 确认，再动手。这次的 ${exec.name} 已拦截。`,
+    }
+  })
+}
 /** Install silent-call progress gate, renewable idle deadline, hard cap, and premature-finish gates. */
 export function installProgressGate(ctx, progressLimitCalls = PROGRESS_LIMIT_CALLS, idleMs = IDLE_LIMIT_MS, hardMs = HARD_LIMIT_MS) {
   if (typeof ctx.effect === 'function') {
