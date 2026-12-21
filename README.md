@@ -1,6 +1,6 @@
 # dsh-hook-plugin（规则守卫）
 
-DSH 插件：在工具调用执行前按规则拦截。内置 9 条默认规则，克隆安装后即可直接使用，无需额外配置。
+DSH 插件：在工具调用执行前按规则拦截。内置 15 条默认规则，克隆安装后即可直接使用，无需额外配置。
 
 ## 内置规则（默认全为直接拒绝）
 
@@ -15,6 +15,12 @@ DSH 插件：在工具调用执行前按规则拦截。内置 9 条默认规则�
 | 不用外部 CDN | 用 write/edit 往代码文件写 CDN 地址 |
 | 密码不用弱哈希 | 代码文件里同时出现 password/passwd/pwd 与 md5/sha1 哈希调用 |
 | 禁止强制推送 | `git push --force` / `-f` |
+| 不用弱加密 AES-ECB/CBC | 代码里写 AES-ECB / AES-CBC 或无认证的 `createCipher` |
+| 禁止 chmod 777 | `chmod 777` / `0777` |
+| 禁止 curl/wget 管给 shell | `curl ... \| bash`、`wget ... \| sh` |
+| 不把密钥/私钥写进源码 | 文件里写 `PRIVATE KEY`、`AKIA...`、`sk-...` 密钥 |
+| 禁止丢弃未提交改动 | `git reset --hard`、`git clean -f` |
+| 禁止删除系统或主目录 | `rm -rf /`、`~`、`/etc`、`/www` 等（站点子目录不拦） |
 
 另有一条内置硬性拦截（不计入规则列表、不需要配置）：
 
@@ -22,6 +28,23 @@ DSH 插件：在工具调用执行前按规则拦截。内置 9 条默认规则�
 - **5 分钟总时限**：每条用户消息到达时开始计时，5 分钟内没完成就判定失败并中止；主会话和它派出的所有子代理共用同一个截止时间，派子代理不会重置计时。
 - **不能提前收尾**：主会话在还有子代理运行时试图结束回合，会被送回一条提醒，要求等子代理完成并核实。
 - **子代理上限**：同时最多 4 个（除非用户在 profile 配置里主动调高）。
+
+## 与 skill / AGENTS.md 的对应
+
+这些内置规则只覆盖「看工具参数就能判」的红线，其余靠 skill 文本和脚本检查：
+
+| 来源 | 钩子硬拦截 | 脚本检查 | 只能靠模型/skill 判断 |
+|---|---|---|---|
+| AGENTS.md | git init、chown 范围、Go 不重启、60 秒进度、5 分钟时限、子代理收尾 | — | 先结论后依据、最小可用版本、先找后写 |
+| code-review | --no-verify、仓库根、强推、reset --hard/clean -f | pre-commit-check.sh、check-code-gate.sh | 测试是否真跑过、三项证据是否齐全 |
+| security | .env、弱密码哈希、弱加密、chmod 777、远程脚本管道、密钥写入 | 安全线索提示 | 注入、越权、CSRF、上传语义、错误泄露 |
+| crypto-conventions | AES-ECB/CBC、createCipher | — | AAD、nonce、签名防重放、密钥分层、轮换 |
+| password-login | 弱密码哈希 | check-password-params.sh | Argon2id 参数、限流锁定、并发上限 |
+| file-organization | 不用外部 CDN | check-code-gate.sh（行数/注释/重复） | 拆文件是否合理、是否过度抽象 |
+| wiki-knowledge | — | check-kb-sync.sh | 卡片质量、内容是否编造 |
+| ui-design | — | — | 布局、配色、交互观感 |
+
+钩子只能看工具名和参数文本，看不到代码语义；不要把它当作完整审查。
 
 ## 安装
 
@@ -31,7 +54,7 @@ DSH 插件：在工具调用执行前按规则拦截。内置 9 条默认规则�
 
 ## 规则文件
 
-- 仓库自带 `rules.template.json`（就是内置 9 条默认规则）；首次启动也会自动生成 `~/.dsh/rule-guard.rules.json`，可直接编辑，保存即时生效。
+- 仓库自带 `rules.template.json`（就是内置 15 条默认规则）；首次启动也会自动生成 `~/.dsh/rule-guard.rules.json`，可直接编辑，保存即时生效。
 - 想自己改规则：复制或替换 `rules.template.json` 里的内容到 `~/.dsh/rule-guard.rules.json`，或在设置页里编辑 JSON 保存。
 - 规则开关存在 `~/.dsh/rule-guard.json`。
 - 规则格式说明见 `docs/AUTHORING.md`；自检：`node scripts/validate-rules.mjs ~/.dsh/rule-guard.rules.json`。
