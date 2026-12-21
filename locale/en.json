@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Hook Guard",
-    "description": "Enforces rule violations at the app layer: 15 toggleable rules plus 4 always-on behavior gates (progress, 5-minute deadline, subagent finish and cap).",
+    "description": "Enforces rule violations at the app layer: 16 toggleable rules plus 5 always-on behavior gates.",
     "detail": "docs/DETAIL.md"
   }
 }

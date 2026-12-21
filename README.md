@@ -1,6 +1,6 @@
 # dsh-hook-plugin（Hook 强制约束）
 
-DSH 插件：在工具调用执行前按规则拦截。内置 15 条默认规则，克隆安装后即可直接使用，无需额外配置。
+DSH 插件：在工具调用执行前按规则拦截。内置 16 条默认规则，克隆安装后即可直接使用，无需额外配置。
 
 ## 内置规则（默认全为直接拒绝）
 
@@ -23,8 +23,9 @@ DSH 插件：在工具调用执行前按规则拦截。内置 15 条默认规则
 | 不把密钥/私钥写进源码 | 文件里写 `PRIVATE KEY`、`AKIA...`、`sk-...` 密钥 |
 | 禁止丢弃未提交改动 | `git reset --hard`、`git clean -f` |
 | 禁止删除系统或主目录 | `rm -rf /`、`~`、`/etc`、`/www` 等（站点子目录不拦） |
+| 知识库工具必须带 project_id | 调用 `mcp__wiki__kb_*` 时 `project_id` 为空；`kb_project` 的 `list`/`init` 例外 |
 
-另有 4 条内置强制闸门（不计入规则列表、不需要配置；设置页顶部「内置强制闸门」可直接看到）：
+另有 5 条内置强制闸门（不计入规则列表、不需要配置；设置页顶部「内置强制闸门」可直接看到）：
 
 - **进度**：顶层会话连续 5 次工具调用都没有给用户发出可见文字回复时，第 6 次工具调用直接拒绝，要求模型先发一条进度文字；发出文字后计数清零、恢复并继续当前任务（发完进度不会把回合当成结束）。不打断已发起的命令。
 - **5 分钟无进展判失败**：每条用户消息到达时开始计时，连续 5 分钟没有任何进展（工具完成、模型推进、可见文字都算进展）才判定失败；有进展自动续满 5 分钟。主会话和它派出的所有子代理共用同一个计时，派子代理不重置。有命令正在运行时不会判定超时，等它跑完再判定并拦住后续步骤，所以长命令不会被误报超时。
@@ -44,7 +45,7 @@ DSH 插件：在工具调用执行前按规则拦截。内置 15 条默认规则
 | crypto-conventions | AES-ECB/CBC、createCipher | — | AAD、nonce、签名防重放、密钥分层、轮换 |
 | password-login | 弱密码哈希 | check-password-params.sh | Argon2id 参数、限流锁定、并发上限 |
 | file-organization | 不用外部 CDN | check-code-gate.sh（行数/注释/重复） | 拆文件是否合理、是否过度抽象 |
-| wiki-knowledge | — | check-kb-sync.sh | 卡片质量、内容是否编造 |
+| wiki-knowledge | 知识库工具必须带 project_id（`mcp__wiki__kb_*` 缺 `project_id` 即拒；`kb_project` 的 list/init 放行） | check-kb-sync.sh | 卡片质量、内容是否编造 |
 | ui-design | — | — | 布局、配色、交互观感 |
 
 钩子只能看工具名和参数文本，看不到代码语义；不要把它当作完整审查。
@@ -57,7 +58,7 @@ DSH 插件：在工具调用执行前按规则拦截。内置 15 条默认规则
 
 ## 规则文件
 
-- 仓库自带 `rules.template.json`（就是内置 15 条默认规则）；首次启动也会自动生成 `~/.dsh/rule-guard.rules.json`，可直接编辑，保存即时生效。
+- 仓库自带 `rules.template.json`（就是内置 16 条默认规则）；首次启动也会自动生成 `~/.dsh/rule-guard.rules.json`，可直接编辑，保存即时生效。
 - 想自己改规则：复制或替换 `rules.template.json` 里的内容到 `~/.dsh/rule-guard.rules.json`，或在设置页里编辑 JSON 保存。
 - 规则开关存在 `~/.dsh/rule-guard.json`。
 - 规则格式说明见 `docs/AUTHORING.md`；自检：`node scripts/validate-rules.mjs ~/.dsh/rule-guard.rules.json`。

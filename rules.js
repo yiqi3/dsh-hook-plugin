@@ -130,6 +130,14 @@ export const DEFAULT_RULES = {
       match: { tool: ['bash', 'pwsh'], commandRegex: '(?:^|[;&|]\\s*)(?:sudo\\s+)?rm\\s+(?:-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*|-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*)\\s+(?:--no-preserve-root\\s+)?(?:-\\S+\\s+)*(?:\\/(?:\\s|$)|~(?:/|\\s|$)|\\/(?:etc|usr|var|bin|boot|root|home)(?:/|\\s|$)|\\/www/?(?:\\s|$)|\\*)' },
       reason: '禁止用 rm -rf 删除系统目录、主目录或通配符：先确认精确路径，只删目标文件；不确定就先问用户。',
     },
+    {
+      id: 'wiki-mcp-project-id',
+      title: '知识库工具必须带 project_id',
+      description: '调用 wiki 的 MCP 知识库工具时未传非空 project_id 就拒绝（已注册多项目时必填；kb_project 的 list/init 除外）。',
+      action: 'deny',
+      match: { tool: ['mcp__wiki__kb_context', 'mcp__wiki__kb_changes', 'mcp__wiki__kb_knowledge_write', 'mcp__wiki__kb_memory', 'mcp__wiki__kb_graph', 'mcp__wiki__kb_index', 'mcp__wiki__kb_maintenance', 'mcp__wiki__kb_session_close', 'mcp__wiki__kb_project'], argumentsNotRegex: '"project_id"\s*:\s*"[^"]+"|"action"\s*:\s*"(?:list|init)"' },
+      reason: '知识库工具必须带 project_id：先读当前仓库的 .git/repo-wiki-project-id 拿到项目标识，再作为 project_id 传入；只有未 init 过才用 kb_project 的 action=list 按目录名匹配。',
+    },
   ],
 }
 
