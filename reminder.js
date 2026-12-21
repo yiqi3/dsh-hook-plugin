@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 
 const READ_TOOLS = new Set([
   'read', 'read_image', 'glob', 'grep', 'cache_search', 'web_fetch', 'web_search',
-  'kb_search', 'kb_read_knowledge', 'kb_memory_read', 'kb_graph_query', 'kb_stats',
+  'kb_search', 'kb_read_knowledge', 'kb_memory_read', 'kb_stats',
   'kb_prepare', 'timeline_read', 'timeline_pull', 'list_agents', 'job_output', 'job_list',
   'research', 'domain_search', 'platform_search', 'video_search', 'weather', 'scholar_fulltext',
   'scholar_citations', 'advanced_search', 'multi_search',
