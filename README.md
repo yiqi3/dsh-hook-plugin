@@ -74,3 +74,9 @@ DSH 插件：在工具调用执行前按规则拦截。内置 16 条默认规则
 | `docs/AUTHORING.md` | 给第三方模型看的规则写法 |
 | `rules.template.json` | 内置默认规则模板，可直接复制替换 |
 | `scripts/validate-rules.mjs` | 规则文件自检 |
+
+## 许可证与 AI 使用声明
+
+本项目以 **GNU Affero General Public License v3.0（AGPL-3.0）** 开源，许可证正文见 [LICENSE](LICENSE)。
+
+作者同时声明：不授权将本项目源码、文档及其衍生作品用于任何 AI 模型的训练或微调，也不允许 Claude（Anthropic）及其相关产品使用本项目。该声明是作者的意愿表达，**不是 AGPL-3.0 的附加许可条款**，不改变 AGPL-3.0 授予使用者的权利；详见 [AI-TRAINING.md](AI-TRAINING.md)。仓库根目录的 [robots.txt](robots.txt) 与 [ai.txt](ai.txt) 提供同样的爬虫与训练信号。

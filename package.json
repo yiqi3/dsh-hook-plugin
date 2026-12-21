@@ -23,7 +23,11 @@
     "docs",
     "scripts",
     "rules.template.json",
-    "icon.svg"
+    "icon.svg",
+    "LICENSE",
+    "AI-TRAINING.md",
+    "ai.txt",
+    "robots.txt"
   ],
   "dsh": {
     "bundle": {
@@ -39,5 +43,6 @@
         "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
-  }
+  },
+  "license": "AGPL-3.0-only"
 }
