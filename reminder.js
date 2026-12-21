@@ -1,19 +1,22 @@
-/** Progress and deadline gates: silent tool calls need visible text, and each user message has one shared 5-minute budget. */
+/** Progress and deadline gates: silent tool calls need visible text, and each user message gets a renewable idle budget with a hard cap. */
 import { randomUUID } from 'node:crypto'
 
 const PROGRESS_LIMIT_MS = 60_000
-const DEADLINE_MS = 5 * 60_000
-const TIMEOUT_REASON = '本轮已超过 5 分钟时限，判定失败并中止'
+const IDLE_LIMIT_MS = 5 * 60_000
+const HARD_LIMIT_MS = 20 * 60_000
+const IDLE_REASON = '本轮已连续 5 分钟没有进展，判定失败并中止'
+const HARD_REASON = '本轮已超过 20 分钟总时限，判定失败并中止'
 
 /** Always-on gates enforced in hooks; not toggleable from the settings rule list. */
 export const GATES = [
   { id: 'progress-60s', title: '60 秒没有可见文字就拦截', description: '主会话超过 60 秒没给用户发可见文字，下一次工具调用直接拒绝，必须先发进度文字。' },
-  { id: 'deadline-5m', title: '每条用户消息 5 分钟总时限', description: '从用户消息到达开始计时，主会话和所有子代理共用一个截止时间；超时判定失败并写入超时说明，但不打断已经发起的命令，等它跑完再拦住后续步骤。' },
+  { id: 'deadline-idle', title: '5 分钟无进展判失败，有进展续期', description: '每条用户消息到达时开始计时；工具完成、模型推进或可见文字都算进展并续满 5 分钟。连续 5 分钟没有任何进展就判定失败并写入说明，不打断已发起的命令。' },
+  { id: 'deadline-hard', title: '单条用户消息总硬顶 20 分钟', description: '无论进展如何，单条用户消息最多 20 分钟，到点判定失败并写入说明。主会话和所有子代理共用同一个计时。' },
   { id: 'subagent-pending', title: '子代理未完成不能提前收尾', description: '还有运行中的子代理时主会话想结束回合，会被送回提醒，要求等子代理完成并核实结果。' },
   { id: 'subagent-cap', title: '同时最多 4 个子代理', description: 'profile 的 maxActiveSubagents 限制为 4；除非用户主动要求调高。' },
 ]
 
-/** Root-session id -> { lastVisibleAt, deadlineAt, timer, expiredAt, lastUserId }. */
+/** Root-session id -> { lastVisibleAt, deadlineAt, hardDeadlineAt, timer, expiredAt, expiredReason, lastUserId }. */
 const budgets = new Map()
 
 function service(ctx, name) {
@@ -49,11 +52,15 @@ function rootIdOf(ctx, agent) {
   return idOf(current)
 }
 
+function newState() {
+  return { lastVisibleAt: Date.now(), deadlineAt: 0, hardDeadlineAt: 0, timer: undefined, expiredAt: 0, expiredReason: '', lastUserId: '' }
+}
+
 function stateOf(ctx, agent) {
   const rootId = rootIdOf(ctx, agent)
   let state = budgets.get(rootId)
   if (state === undefined) {
-    state = { lastVisibleAt: Date.now(), deadlineAt: 0, timer: undefined, expiredAt: 0, lastUserId: '' }
+    state = newState()
     budgets.set(rootId, state)
   }
   return state
@@ -74,11 +81,13 @@ function treeAgents(ctx, rootId) {
   return agents.list().filter(agent => rootIdOf(ctx, agent) === rootId)
 }
 
-function expire(ctx, rootId) {
+function expire(ctx, rootId, reason) {
   const state = budgets.get(rootId)
   if (!state || state.expiredAt > 0) return
   state.deadlineAt = 0
+  state.hardDeadlineAt = 0
   state.expiredAt = Date.now()
+  state.expiredReason = reason
   if (state.timer !== undefined) {
     clearTimeout(state.timer)
     state.timer = undefined
@@ -88,33 +97,49 @@ function expire(ctx, rootId) {
   const root = service(ctx, 'agents')?.get(rootId) ?? service(ctx, 'sessions')?.get(rootId)
   const session = root && root.session ? root.session : root
   if (session && typeof session.append === 'function') {
-    try { session.append('user/message', notice(TIMEOUT_REASON), { surfaceOp: 'append' }) } catch {}
+    try { session.append('user/message', notice(reason), { surfaceOp: 'append' }) } catch {}
   }
 }
 
 function armDeadline(ctx, rootId, state) {
   if (state.timer !== undefined) clearTimeout(state.timer)
-  const remaining = Math.max(0, state.deadlineAt - Date.now())
-  state.timer = setTimeout(() => expire(ctx, rootId), remaining)
+  const target = state.hardDeadlineAt > 0 ? Math.min(state.deadlineAt || Infinity, state.hardDeadlineAt) : state.deadlineAt
+  const remaining = Math.max(0, target - Date.now())
+  state.timer = setTimeout(() => {
+    const now = Date.now()
+    if (state.hardDeadlineAt > 0 && now >= state.hardDeadlineAt) expire(ctx, rootId, HARD_REASON)
+    else if (state.deadlineAt > 0 && now >= state.deadlineAt) expire(ctx, rootId, IDLE_REASON)
+    else armDeadline(ctx, rootId, state)
+  }, remaining)
   if (typeof state.timer.unref === 'function') state.timer.unref()
 }
 
-function startBudget(ctx, agent, budgetMs, messageId = '') {
+function startBudget(ctx, agent, idleMs, hardMs, messageId = '') {
   const rootId = idOf(agent)
-  let state = budgets.get(rootId)
-  if (state === undefined) {
-    state = { lastVisibleAt: Date.now(), deadlineAt: 0, timer: undefined, expiredAt: 0, lastUserId: '' }
-    budgets.set(rootId, state)
-  }
-  state.deadlineAt = Date.now() + budgetMs
-  state.lastVisibleAt = Date.now()
+  const state = budgets.get(rootId) ?? newState()
+  budgets.set(rootId, state)
+  const now = Date.now()
+  state.deadlineAt = now + idleMs
+  state.hardDeadlineAt = now + hardMs
+  state.lastVisibleAt = now
   state.expiredAt = 0
+  state.expiredReason = ''
   state.lastUserId = messageId
   armDeadline(ctx, rootId, state)
 }
 
-/** Install progress, shared-deadline, and premature-finish gates. */
-export function installProgressGate(ctx, progressLimitMs = PROGRESS_LIMIT_MS, deadlineMs = DEADLINE_MS) {
+/** Progress anywhere in the tree renews the idle window; it can never pass the hard cap. */
+function renew(ctx, rootId, idleMs) {
+  const state = budgets.get(rootId)
+  if (!state || state.expiredAt > 0) return
+  const now = Date.now()
+  if (state.hardDeadlineAt > 0 && now >= state.hardDeadlineAt) { expire(ctx, rootId, HARD_REASON); return }
+  state.deadlineAt = state.hardDeadlineAt > 0 ? Math.min(now + idleMs, state.hardDeadlineAt) : now + idleMs
+  armDeadline(ctx, rootId, state)
+}
+
+/** Install progress, renewable idle deadline, hard cap, and premature-finish gates. */
+export function installProgressGate(ctx, progressLimitMs = PROGRESS_LIMIT_MS, idleMs = IDLE_LIMIT_MS, hardMs = HARD_LIMIT_MS) {
   if (typeof ctx.effect === 'function') {
     ctx.effect(() => () => {
       for (const state of budgets.values()) if (state.timer !== undefined) clearTimeout(state.timer)
@@ -124,16 +149,17 @@ export function installProgressGate(ctx, progressLimitMs = PROGRESS_LIMIT_MS, de
   ctx.on('agent/inbox/inserted', ({ agent, message }) => {
     if (!agent || isSubagent(agent)) return
     if (!message || !message.source || message.source.kind !== 'user') return
-    startBudget(ctx, agent, deadlineMs, message.id ?? '')
+    startBudget(ctx, agent, idleMs, hardMs, message.id ?? '')
   })
   ctx.on('agent/pre-step', ({ agent, messages }, next) => {
     const state = stateOf(ctx, agent)
     const human = messages.find(message => message && message.source && message.source.kind === 'user')
     const humanId = human ? human.id ?? '' : ''
     const freshUser = humanId !== '' ? state.lastUserId !== humanId : state.deadlineAt === 0 && state.expiredAt === 0
-    // Only a new user message resets the budget; the same message repeated across steps must not revive an expired round.
-    if (human && !isSubagent(agent) && freshUser) startBudget(ctx, agent, deadlineMs, humanId)
+    // Only a new user message starts a new budget; the same message repeated across steps must not revive an expired round.
+    if (human && !isSubagent(agent) && freshUser) startBudget(ctx, agent, idleMs, hardMs, humanId)
     if (state.expiredAt > 0) return Promise.resolve({ kind: 'reject' })
+    renew(ctx, rootIdOf(ctx, agent), idleMs)
     if (human && !isSubagent(agent)) state.lastVisibleAt = Date.now()
     return next()
   })
@@ -141,8 +167,14 @@ export function installProgressGate(ctx, progressLimitMs = PROGRESS_LIMIT_MS, de
     if (!agent || isSubagent(agent) || frame.type !== 'chunk') return
     const chunk = frame.chunk
     if (chunk.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text.trim() !== '') {
-      stateOf(ctx, agent).lastVisibleAt = Date.now()
+      const state = stateOf(ctx, agent)
+      state.lastVisibleAt = Date.now()
+      renew(ctx, rootIdOf(ctx, agent), idleMs)
     }
+  })
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    if (exec.agent && exec.parent === undefined) renew(ctx, rootIdOf(ctx, exec.agent), idleMs)
+    return next()
   })
   ctx.on('agent/turn-stopping', ({ agent }) => {
     if (!agent || isSubagent(agent)) return
@@ -150,7 +182,7 @@ export function installProgressGate(ctx, progressLimitMs = PROGRESS_LIMIT_MS, de
     if (state.expiredAt > 0) return
     const running = treeAgents(ctx, idOf(agent)).filter(item => item !== agent && item.status === 'running').length
     if (running > 0) {
-      try { agent.steer(notice(`还有 ${running} 个子代理在运行，本轮不能现在结束；等它们完成并核实结果后再答复。5 分钟总时限仍在计时。`)) } catch {}
+      try { agent.steer(notice(`还有 ${running} 个子代理在运行，本轮不能现在结束；等它们完成并核实结果后再答复。时限仍在计时。`)) } catch {}
     }
   })
   ctx.on('session/event', (session, event) => {
@@ -165,14 +197,19 @@ export function installProgressGate(ctx, progressLimitMs = PROGRESS_LIMIT_MS, de
     if (!exec.agent || exec.parent !== undefined) return next()
     const state = stateOf(ctx, exec.agent)
     if (state.expiredAt > 0) {
-      return { kind: 'deny', reason: `${TIMEOUT_REASON}。不要再调用任何工具，直接说明本轮超时失败。` }
+      return { kind: 'deny', reason: `${state.expiredReason}。不要再调用任何工具，直接说明本轮超时失败。` }
     }
-    if (state.deadlineAt > 0 && Date.now() >= state.deadlineAt) {
-      expire(ctx, rootIdOf(ctx, exec.agent))
-      return { kind: 'deny', reason: `${TIMEOUT_REASON}。本轮判定失败，立即停止。` }
+    const now = Date.now()
+    if (state.hardDeadlineAt > 0 && now >= state.hardDeadlineAt) {
+      expire(ctx, rootIdOf(ctx, exec.agent), HARD_REASON)
+      return { kind: 'deny', reason: `${HARD_REASON}。本轮判定失败，立即停止。` }
+    }
+    if (state.deadlineAt > 0 && now >= state.deadlineAt) {
+      expire(ctx, rootIdOf(ctx, exec.agent), IDLE_REASON)
+      return { kind: 'deny', reason: `${IDLE_REASON}。本轮判定失败，立即停止。` }
     }
     if (isSubagent(exec.agent)) return next()
-    const silenceMs = Date.now() - state.lastVisibleAt
+    const silenceMs = now - state.lastVisibleAt
     if (silenceMs < progressLimitMs) return next()
     const seconds = Math.round(silenceMs / 1000)
     return {
