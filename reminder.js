@@ -14,7 +14,7 @@ export const GATES = [
   { id: 'deadline-hard', title: '单条用户消息总硬顶 20 分钟', description: '无论进展如何，单条用户消息最多 20 分钟，到点判定失败并写入说明；同样不会打断正在运行的命令。主会话和所有子代理共用同一个计时。' },
   { id: 'subagent-pending', title: '子代理未完成不能提前收尾', description: '还有运行中的子代理时主会话想结束回合，会被送回提醒，要求等子代理完成并核实结果。' },
   { id: 'subagent-cap', title: '同时最多 4 个子代理', description: 'profile 的 maxActiveSubagents 限制为 4；除非用户主动要求调高。' },
-  { id: 'wiki-first-call', title: '每轮首次操作前先查知识库', description: '每条用户消息开始的新一轮里，第一次调用非知识库工具前必须先用 wiki 的 kb_* 工具查一次；run_code、skill、ask_user_question、timeline_* 与 wiki 工具本身放行，子代理不拦。' },
+  { id: 'wiki-first-call', title: '每轮首次操作前先查知识库', description: '每条用户消息开始的新一轮里，第一次调用非知识库工具前必须先用 wiki 的 kb_* 工具查一次；run_code、skill、ask_user_question、timeline_*、wiki 工具本身与读取 .git/repo-wiki-project-id 的 read 放行，子代理不拦。连续拦 3 次仍未调 kb_* 才兜底放行，避免死循环。' },
 ]
 
 /** Root-session id -> { lastVisibleAt, silentCalls, pendingResume, inFlight, deadlineAt, hardDeadlineAt, timer, expiredAt, expiredReason, lastUserId }. */
@@ -159,6 +159,16 @@ function wikiGateAllows(name) {
   return WIKI_ALLOW_PREFIXES.some(prefix => name.startsWith(prefix))
 }
 
+/** 读项目标识文件是查知识库的准备步骤，直接放行，避免“提示先读、read 又被拦”的死循环。 */
+function isWikiMarkerRead(exec) {
+  if (exec.name !== 'read') return false
+  const args = exec.arguments
+  const raw = args && typeof args === 'object' ? args.file_path : ''
+  if (typeof raw !== 'string' || raw.trim() === '') return false
+  const filePath = raw.replace(/\\/g, '/')
+  return filePath.split('/').pop() === 'repo-wiki-project-id' && (filePath.startsWith('.git/') || filePath.includes('/.git/'))
+}
+
 /** wiki 知识库 MCP 是否可用：没有配置或未连接时放行，避免提示模型去调不存在的工具。 */
 function wikiToolsAvailable(ctx) {
   const manager = service(ctx, 'mcpManager')
@@ -185,6 +195,8 @@ export function installWikiFirstGate(ctx) {
       return next()
     }
     if (wikiGateAllows(exec.name)) return next()
+    // 读 .git/repo-wiki-project-id 是下一步调 kb_context 的准备，放行但不标记已查。
+    if (isWikiMarkerRead(exec)) return next()
     // 知识库不可用时直接放行；可用时必须真调过 kb_* 才放行。
     if (!wikiToolsAvailable(ctx)) {
       state.wikiTried = true
@@ -199,7 +211,7 @@ export function installWikiFirstGate(ctx) {
     state.wikiDenials += 1
     return {
       kind: 'deny',
-      reason: `每轮首次操作前必须先用知识库：先调用 wiki 的 kb_context（没有 project_id 时先读当前仓库 .git/repo-wiki-project-id）或 kb_project 的 list 确认，再动手。这次的 ${exec.name} 已拦截。`,
+      reason: `每轮首次操作前必须先用知识库：先调用 wiki 的 kb_context（project_id 从仓库根的 .git/repo-wiki-project-id 读取，read 这个文件已放行）或 kb_project 的 action=list 确认，再动手。没有标识或当前不是 Git 仓库时，不要擅自 git init，先用 kb_project 的 action=list 查或向用户确认。这次的 ${exec.name} 已拦截。`,
     }
   })
 }
