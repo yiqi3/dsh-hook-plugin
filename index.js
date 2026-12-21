@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_RULES, evaluateRules, readRulesFile, resolveCwd, RULES_PATH, statMtime, validateRules } from './rules.js'
-import { installProgressGate } from './reminder.js'
+import { GATES, installProgressGate } from './reminder.js'
 
 export const name = 'rule-guard'
 export const inject = ['webServer', 'workingDirectory']
@@ -91,6 +91,7 @@ export function apply(ctx) {
         match: rule.match,
         enabled: enabled[rule.id] !== false,
       })),
+      gates: GATES,
       errors: data.errors,
       hits,
       path: RULES_PATH,

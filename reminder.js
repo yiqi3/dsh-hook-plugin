@@ -5,6 +5,14 @@ const PROGRESS_LIMIT_MS = 60_000
 const DEADLINE_MS = 5 * 60_000
 const TIMEOUT_REASON = '本轮已超过 5 分钟时限，判定失败并中止'
 
+/** Always-on gates enforced in hooks; not toggleable from the settings rule list. */
+export const GATES = [
+  { id: 'progress-60s', title: '60 秒没有可见文字就拦截', description: '主会话超过 60 秒没给用户发可见文字，下一次工具调用直接拒绝，必须先发进度文字。' },
+  { id: 'deadline-5m', title: '每条用户消息 5 分钟总时限', description: '从用户消息到达开始计时，主会话和所有子代理共用一个截止时间；超时判定失败，取消整棵子代理树并写入超时说明。' },
+  { id: 'subagent-pending', title: '子代理未完成不能提前收尾', description: '还有运行中的子代理时主会话想结束回合，会被送回提醒，要求等子代理完成并核实结果。' },
+  { id: 'subagent-cap', title: '同时最多 4 个子代理', description: 'profile 的 maxActiveSubagents 限制为 4；除非用户主动要求调高。' },
+]
+
 /** Root-session id -> { lastVisibleAt, deadlineAt, timer, expiredAt }. */
 const budgets = new Map()
 

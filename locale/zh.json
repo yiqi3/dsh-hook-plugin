@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "规则守卫",
-    "description": "在工具调用前强制拦截违反 AGENTS.md 机器可判定规则的命令，可在设置页逐条开关。",
+    "title": "Hook 强制约束",
+    "description": "在应用层强制拦截违规工具调用：15 条可开关规则 + 4 条始终生效的行为闸门（进度、5 分钟时限、子代理收尾与上限）。",
     "detail": "docs/DETAIL.md"
   }
 }

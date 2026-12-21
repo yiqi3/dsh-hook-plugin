@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Rule guard",
-    "description": "Blocks tool calls that break machine-checkable AGENTS.md rules and lets you toggle each rule in Settings.",
+    "title": "Hook Guard",
+    "description": "Enforces rule violations at the app layer: 15 toggleable rules plus 4 always-on behavior gates (progress, 5-minute deadline, subagent finish and cap).",
     "detail": "docs/DETAIL.md"
   }
 }

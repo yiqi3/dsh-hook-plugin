@@ -15,18 +15,18 @@ window.__ModuleLoader__.load({
     const PROMPT = [
       '请阅读本机 ~/.dsh/plugins/rule-guard/docs/AUTHORING.md 和 ~/.dsh/AGENTS.md，把其中可以用命令文本判断的规则写成',
       ' ~/.dsh/rule-guard.rules.json（只输出 JSON，不要解释）。要求：每条含 id/title/description/action/match/reason；',
-      'action 只能是 deny 或 ask；match 条件只能使用 AUTHORING.md 里列出的字段；改完提醒我在 设置 → 规则守卫 里点“保存规则”。',
+      'action 只能是 deny 或 ask；match 条件只能使用 AUTHORING.md 里列出的字段；改完提醒我在 设置 → Hook 强制约束 里点“保存规则”。',
     ].join('');
 
     function RuleGuardSection() {
-      const [state, setState] = useState({ rules: [], hits: [], errors: [], source: '' });
+      const [state, setState] = useState({ rules: [], gates: [], hits: [], errors: [], source: '' });
       const [text, setText] = useState('');
       const [loading, setLoading] = useState(true);
       const [notice, setNotice] = useState('');
       const [command, setCommand] = useState('');
       const [result, setResult] = useState(null);
       const applyState = useCallback(data => {
-        setState({ rules: data.rules || [], hits: data.hits || [], errors: data.errors || [] });
+        setState({ rules: data.rules || [], gates: data.gates || [], hits: data.hits || [], errors: data.errors || [] });
         setText(data.source || '');
         setLoading(false);
       }, []);
@@ -63,6 +63,15 @@ window.__ModuleLoader__.load({
           '3. 想加规则：改“规则文件”里的 JSON 后点保存；不会写可复制“给 AI 的提示词”。'),
         notice ? h('p', { style: { fontSize: '13px', color: notice.includes('失败') || notice.includes('错误') ? '#e5484d' : '#2f9e44' } }, notice) : null,
         state.errors.length > 0 ? h('div', { style: { fontSize: '12px', color: '#e5484d', marginTop: '8px' } }, '规则文件有错误，已跳过无效规则：', h('br'), state.errors.join('；')) : null,
+        h('h3', { style: H3 }, '内置强制闸门（' + (state.gates || []).length + ' 条，始终生效、不可关闭）'),
+        (state.gates || []).map(gate =>
+          h('div', { key: gate.id, style: ROW },
+            h('div', { style: { flex: 1, minWidth: 0 } },
+              h('div', { style: { fontSize: '13px', fontWeight: 500 } }, gate.title),
+              h('div', { style: { fontSize: '12px', opacity: 0.7, marginTop: '2px' } }, gate.description),
+            ),
+            h('span', { style: TAG }, '强制'),
+          )),
         h('h3', { style: H3 }, '规则（' + state.rules.length + ' 条）'),
         h('div', { style: { ...ROW, fontSize: '11px', opacity: 0.6, padding: '4px 0' } },
           h('div', { style: { flex: 1 } }, '规则（AI 不能做 / 必须做） / 什么时候触发'),
@@ -115,7 +124,7 @@ window.__ModuleLoader__.load({
           name: 'settings.section',
           id: 'rule-guard',
           order: 31,
-          label: () => '规则守卫',
+          label: () => 'Hook 强制约束',
         }, RuleGuardSection));
       },
     };
