@@ -9,7 +9,7 @@ const HARD_REASON = '本轮已超过 20 分钟总时限，判定失败并中止'
 
 /** Always-on gates enforced in hooks; not toggleable from the settings rule list. */
 export const GATES = [
-  { id: 'progress-calls', title: '连续 5 次工具调用没有可见文字就拦截', description: '主会话连续 5 次工具调用都没有给用户发出可见文字时，第 6 次工具调用直接拒绝，必须先发进度文字；发出文字后计数清零。前 5 次命令会完整跑完，不打断。' },
+  { id: 'progress-calls', title: '连续 5 次工具调用没有可见文字就拦截', description: '主会话连续 5 次工具调用都没有给用户发出可见文字时，第 6 次工具调用直接拒绝，必须先发进度文字；发出文字后计数清零并继续当前任务；前 5 次命令会完整跑完，不打断。' },
   { id: 'deadline-idle', title: '5 分钟无进展判失败，有进展续期', description: '每条用户消息到达时开始计时；工具完成、模型推进或可见文字都算进展并续满 5 分钟。连续 5 分钟没有任何进展就判定失败并写入说明，不打断已发起的命令。' },
   { id: 'deadline-hard', title: '单条用户消息总硬顶 20 分钟', description: '无论进展如何，单条用户消息最多 20 分钟，到点判定失败并写入说明。主会话和所有子代理共用同一个计时。' },
   { id: 'subagent-pending', title: '子代理未完成不能提前收尾', description: '还有运行中的子代理时主会话想结束回合，会被送回提醒，要求等子代理完成并核实结果。' },
@@ -53,7 +53,7 @@ function rootIdOf(ctx, agent) {
 }
 
 function newState() {
-  return { lastVisibleAt: Date.now(), silentCalls: 0, deadlineAt: 0, hardDeadlineAt: 0, timer: undefined, expiredAt: 0, expiredReason: '', lastUserId: '' }
+  return { lastVisibleAt: Date.now(), silentCalls: 0, pendingResume: false, deadlineAt: 0, hardDeadlineAt: 0, timer: undefined, expiredAt: 0, expiredReason: '', lastUserId: '' }
 }
 
 function stateOf(ctx, agent) {
@@ -123,6 +123,7 @@ function startBudget(ctx, agent, idleMs, hardMs, messageId = '') {
   state.hardDeadlineAt = now + hardMs
   state.lastVisibleAt = now
   state.silentCalls = 0
+  state.pendingResume = false
   state.expiredAt = 0
   state.expiredReason = ''
   state.lastUserId = messageId
@@ -189,6 +190,13 @@ export function installProgressGate(ctx, progressLimitCalls = PROGRESS_LIMIT_CAL
     if (!agent || isSubagent(agent)) return
     const state = stateOf(ctx, agent)
     if (state.expiredAt > 0) return
+    if (state.pendingResume) {
+      // A progress denial asked for visible text; once that text is out, the model must keep working
+      // instead of treating the progress note as its final answer.
+      state.pendingResume = false
+      try { agent.steer(notice('进度已收到。请继续完成当前任务，给出最终结果；不需要等用户回复，也不必停下。')) } catch {}
+      return
+    }
     const running = treeAgents(ctx, idOf(agent)).filter(item => item !== agent && item.status === 'running').length
     if (running > 0) {
       try { agent.steer(notice(`还有 ${running} 个子代理在运行，本轮不能现在结束；等它们完成并核实结果后再答复。时限仍在计时。`)) } catch {}
@@ -221,10 +229,14 @@ export function installProgressGate(ctx, progressLimitCalls = PROGRESS_LIMIT_CAL
       return { kind: 'deny', reason: `${IDLE_REASON}。本轮判定失败，立即停止。` }
     }
     if (isSubagent(exec.agent)) return next()
-    if (state.silentCalls < progressLimitCalls) return next()
+    if (state.silentCalls < progressLimitCalls) {
+      state.pendingResume = false
+      return next()
+    }
+    state.pendingResume = true
     return {
       kind: 'deny',
-      reason: `你已经连续 ${state.silentCalls} 次工具调用没有给用户发出可见文字回复了，这次工具调用被拦截。现在必须先输出一条给用户看的文字消息（说明正在做什么、已经查到什么、下一步做什么），不能再调用任何工具；发出文字后计数清零、工具恢复。`,
+      reason: `你已经连续 ${state.silentCalls} 次工具调用没有给用户发出可见文字回复了，这次工具调用被拦截。现在必须先输出一条给用户看的文字消息（说明正在做什么、已经查到什么、下一步做什么），发完后立刻继续当前任务，不用等用户回复；发出文字后计数清零、工具恢复。`,
     }
   })
 }
