@@ -1,0 +1,42 @@
+{
+  "name": "@local/rule-guard",
+  "version": "0.2.0",
+  "private": true,
+  "description": "按规则文件在工具调用前拦截（deny/ask），设置页可编辑、测试规则，并附让任意模型生成规则的说明书。",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./rules": "./rules.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "reminder.js",
+    "rules.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "scripts",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  }
+}

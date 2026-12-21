@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "规则守卫",
+    "description": "在工具调用前强制拦截违反 AGENTS.md 机器可判定规则的命令，可在设置页逐条开关。",
+    "detail": "docs/DETAIL.md"
+  }
+}

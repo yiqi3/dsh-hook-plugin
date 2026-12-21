@@ -1,0 +1,3 @@
+- insert:
+    - id: rule-guard
+      name: '@local/rule-guard'

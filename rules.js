@@ -1,0 +1,214 @@
+/** Rule engine for rule-guard: load, validate, and match configurable rules against tool calls. */
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { homedir } from 'node:os'
+import { isAbsolute, join, resolve } from 'node:path'
+
+export const RULES_PATH = join(homedir(), '.dsh', 'rule-guard.rules.json')
+export const SITE_PREFIX = '/www/wwwroot/'
+
+export const DEFAULT_RULES = {
+  version: 1,
+  rules: [
+    {
+      id: 'git-init-ask',
+      title: '不擅自 git init',
+      description: '执行 git init 时直接拒绝，AI 会收到原因提示。',
+      action: 'deny',
+      match: { tool: ['bash', 'pwsh'], commandRegex: '\\bgit\\s+init\\b' },
+      reason: '不能擅自 git init：创建仓库前必须先向用户说明并征得同意，由用户确认后再执行。请先把计划告诉用户。',
+    },
+    {
+      id: 'commit-no-verify',
+      title: '禁止 --no-verify 跳过检查',
+      description: 'git commit 带 --no-verify 时直接拒绝。',
+      action: 'deny',
+      match: { tool: ['bash', 'pwsh'], commandRegex: ['\\bgit\\s+commit\\b', '(^|\\s)--no-verify(\\s|$)'] },
+      reason: '禁止用 --no-verify 跳过提交前八项检查，去掉该参数后再提交。',
+    },
+    {
+      id: 'commit-repo-root',
+      title: '提交前确认仓库根',
+      description: 'git commit 时仓库根不是当前工作目录则直接拒绝。',
+      action: 'deny',
+      match: { tool: ['bash', 'pwsh'], commandRegex: '\\bgit\\s+commit\\b', repoRootMismatch: true },
+      reason: '仓库根不是当前工作目录，不能直接提交。请先切到仓库根再提交，或向用户说明当前路径与仓库根不一致并征得同意。',
+    },
+    {
+      id: 'chown-scope',
+      title: 'chown 只落在站点目录',
+      description: '命令里出现 /www/wwwroot/ 之外的绝对路径且包含 chown 时直接拒绝。',
+      action: 'deny',
+      match: { tool: ['bash', 'pwsh'], commandRegex: '\\bchown\\b', commandPathOutside: SITE_PREFIX },
+      reason: 'chown 目标 {{path}} 不在 /www/wwwroot/ 内，拒绝执行。',
+    },
+    {
+      id: 'go-no-restart',
+      title: 'Go 项目不重启进程',
+      description: 'Go 项目里执行重启类命令（restart/reload/try-restart）时直接拒绝；停止进程（stop/kill）不受这条限制。',
+      action: 'deny',
+      match: { tool: ['bash', 'pwsh'], commandRegex: '(?:^|[;&|]\\s*)(?:sudo\\s+)?(?:[\\w./-]*/)?restart(?:\\.sh)?(?:\\s|$)|\\b(?:systemctl|service|supervisorctl|pm2|docker)\\s+[^;&|]*\\b(?:restart|reload|try-restart)\\b', cwdHasFile: 'go.mod' },
+      reason: 'Go 项目不能重启进程：重启由用户在宝塔手动操作。可以只做 go build 编译替换；用户要求停止某个进程时可执行 systemctl stop / supervisorctl stop / kill 指定进程。请只编译并告诉用户去宝塔重启。',
+    },
+  ],
+}
+
+const ACTIONS = new Set(['deny', 'ask'])
+const MATCH_KEYS = new Set(['tool', 'commandRegex', 'commandRegexFlags', 'commandNotRegex', 'argumentsRegex', 'argumentsNotRegex', 'cwdHasFile', 'repoRootMismatch', 'commandPathOutside'])
+const CONDITION_KEYS = [...MATCH_KEYS].filter(key => key !== 'tool')
+
+/** Validate a parsed rules document; invalid rules are reported and skipped. */
+export function validateRules(raw) {
+  const errors = []
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { rules: [], errors: ['规则文件必须是 JSON 对象'] }
+  if (!Array.isArray(raw.rules)) return { rules: [], errors: ['rules 必须是数组'] }
+  const rules = []
+  const ids = new Set()
+  raw.rules.forEach((item, index) => {
+    const result = validateRule(item, index, ids)
+    if (result.error) { errors.push(result.error); return }
+    rules.push(result.rule)
+  })
+  return { rules, errors }
+}
+
+function validateRule(item, index, ids) {
+  const where = `第 ${index + 1} 条`
+  if (!item || typeof item !== 'object') return { error: `${where} 不是对象` }
+  const id = typeof item.id === 'string' ? item.id.trim() : ''
+  if (!id) return { error: `${where} 缺少 id` }
+  if (ids.has(id)) return { error: `${where} id 重复：${id}` }
+  if (!ACTIONS.has(item.action)) return { error: `${where}（${id}）action 只能是 deny 或 ask` }
+  if (typeof item.title !== 'string' || !item.title.trim()) return { error: `${where}（${id}）缺少 title` }
+  if (typeof item.reason !== 'string' || !item.reason.trim()) return { error: `${where}（${id}）缺少 reason` }
+  const match = item.match
+  if (!match || typeof match !== 'object' || Array.isArray(match)) return { error: `${where}（${id}）缺少 match 对象` }
+  const unknown = Object.keys(match).filter(key => !MATCH_KEYS.has(key))
+  if (unknown.length > 0) return { error: `${where}（${id}）不认识的 match 字段：${unknown.join('、')}` }
+  if (!Object.keys(match).some(key => key !== 'tool')) return { error: `${where}（${id}）match 至少需要一个条件（不能只有 tool）` }
+  const flags = typeof match.commandRegexFlags === 'string' ? match.commandRegexFlags : ''
+  for (const key of ['commandRegex', 'argumentsRegex']) {
+    if (match[key] === undefined) continue
+    const patterns = Array.isArray(match[key]) ? match[key] : [match[key]]
+    if (patterns.length === 0 || patterns.some(p => typeof p !== 'string')) return { error: `${where}（${id}）${key} 必须是字符串或字符串数组` }
+    for (const pattern of patterns) {
+      try { new RegExp(pattern, flags) } catch (error) { return { error: `${where}（${id}）${key} 无法编译：${pattern}（${error.message}）` } }
+    }
+  }
+  for (const key of ['commandNotRegex', 'argumentsNotRegex']) {
+    if (match[key] === undefined) continue
+    if (typeof match[key] !== 'string') return { error: `${where}（${id}）${key} 必须是字符串` }
+    try { new RegExp(match[key], flags) } catch (error) { return { error: `${where}（${id}）${key} 无法编译：${error.message}` } }
+  }
+  if (match.cwdHasFile !== undefined && typeof match.cwdHasFile !== 'string') return { error: `${where}（${id}）cwdHasFile 必须是字符串` }
+  if (match.repoRootMismatch !== undefined && match.repoRootMismatch !== true) return { error: `${where}（${id}）repoRootMismatch 只能写 true` }
+  if (match.commandPathOutside !== undefined && (typeof match.commandPathOutside !== 'string' || !isAbsolute(match.commandPathOutside))) return { error: `${where}（${id}）commandPathOutside 必须是绝对路径` }
+  ids.add(id)
+  return {
+    rule: {
+      id,
+      title: item.title.trim(),
+      description: typeof item.description === 'string' ? item.description : '',
+      action: item.action,
+      match,
+      reason: item.reason,
+    },
+  }
+}
+
+export function writeDefaultRules() {
+  if (existsSync(RULES_PATH)) return
+  writeFileSync(RULES_PATH, JSON.stringify(DEFAULT_RULES, null, 2) + '\n', 'utf8')
+}
+
+/** Parse the rules file; missing file is created from defaults. */
+export function readRulesFile() {
+  writeDefaultRules()
+  let raw
+  try { raw = JSON.parse(readFileSync(RULES_PATH, 'utf8')) } catch (error) {
+    return { rules: [], errors: [`规则文件解析失败：${error.message}`], mtimeMs: statMtime() }
+  }
+  const { rules, errors } = validateRules(raw)
+  return { rules, errors, mtimeMs: statMtime() }
+}
+
+export function statMtime() {
+  try { return statSync(RULES_PATH).mtimeMs } catch { return 0 }
+}
+
+export function resolveCwd(ctx, exec) {
+  const args = exec.arguments
+  const workdir = args && typeof args === 'object' && typeof args.workdir === 'string' ? args.workdir : ''
+  if (workdir && isAbsolute(workdir)) return workdir
+  const agent = exec.agent
+  if (agent === undefined) return process.cwd()
+  try {
+    const base = ctx.workingDirectory.get(agent.session)
+    return workdir ? resolve(base, workdir) : base
+  } catch {
+    return process.cwd()
+  }
+}
+
+function repoRootMismatch(cwd) {
+  const result = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', timeout: 2000 })
+  if (result.status !== 0) return false
+  try {
+    return realpathSync(result.stdout.trim()) !== realpathSync(cwd)
+  } catch {
+    return false
+  }
+}
+
+function pathOutside(command, prefix) {
+  const barePrefix = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix
+  for (const raw of command.split(/\s+/)) {
+    const token = raw.replace(/^['"]|['"]$/g, '').replace(/[;,]+$/, '')
+    if (!token.startsWith('/')) continue
+    if (token === barePrefix || token.startsWith(prefix)) continue
+    return token
+  }
+  return null
+}
+
+function matchesRule(rule, exec, cwd, command) {
+  const match = rule.match
+  const tools = Array.isArray(match.tool) ? match.tool : match.tool !== undefined ? [match.tool] : null
+  if (tools !== null && !tools.includes(exec.name)) return false
+  const flags = match.commandRegexFlags || ''
+  if (match.commandRegex !== undefined) {
+    if (command === null) return false
+    const patterns = Array.isArray(match.commandRegex) ? match.commandRegex : [match.commandRegex]
+    if (!patterns.every(pattern => new RegExp(pattern, flags).test(command))) return false
+  }
+  if (match.commandNotRegex !== undefined && command !== null && new RegExp(match.commandNotRegex, flags).test(command)) return false
+  const argsJson = JSON.stringify(exec.arguments ?? null)
+  if (match.argumentsRegex !== undefined) {
+    const patterns = Array.isArray(match.argumentsRegex) ? match.argumentsRegex : [match.argumentsRegex]
+    if (!patterns.every(pattern => new RegExp(pattern, flags).test(argsJson))) return false
+  }
+  if (match.argumentsNotRegex !== undefined && new RegExp(match.argumentsNotRegex, flags).test(argsJson)) return false
+  if (match.cwdHasFile !== undefined && !existsSync(join(cwd, match.cwdHasFile))) return false
+  if (match.repoRootMismatch === true && !repoRootMismatch(cwd)) return false
+  return true
+}
+
+/** Return the first matching rule with its rendered reason, or null. */
+export function evaluateRules(rules, exec, cwd) {
+  const args = exec.arguments
+  const command = args && typeof args === 'object' && typeof args.command === 'string' ? args.command : null
+  for (const rule of rules) {
+    if (!matchesRule(rule, exec, cwd, command)) continue
+    let detail = ''
+    if (rule.match.commandPathOutside !== undefined) {
+      if (command === null) continue
+      const offending = pathOutside(command, rule.match.commandPathOutside)
+      if (offending === null) continue
+      detail = offending
+    }
+    return { rule, reason: rule.reason.replace(/\{\{path\}\}/g, detail) }
+  }
+  return null
+}
+
+export { CONDITION_KEYS }

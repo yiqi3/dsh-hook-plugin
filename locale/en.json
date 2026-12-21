@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Rule guard",
+    "description": "Blocks tool calls that break machine-checkable AGENTS.md rules and lets you toggle each rule in Settings.",
+    "detail": "docs/DETAIL.md"
+  }
+}
