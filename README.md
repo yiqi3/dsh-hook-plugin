@@ -1,6 +1,6 @@
 # dsh-hook-plugin（规则守卫）
 
-DSH 插件：在工具调用执行前按规则拦截。内置 5 条默认规则，克隆安装后即可直接使用，无需额外配置。
+DSH 插件：在工具调用执行前按规则拦截。内置 9 条默认规则，克隆安装后即可直接使用，无需额外配置。
 
 ## 内置规则（默认全为直接拒绝）
 
@@ -11,6 +11,10 @@ DSH 插件：在工具调用执行前按规则拦截。内置 5 条默认规则�
 | 提交前确认仓库根 | `git commit` 时工作目录不是仓库根 |
 | chown 只落在站点目录 | `chown` 出现 `/www/wwwroot/` 之外的绝对路径 |
 | Go 项目不重启进程 | 有 `go.mod` 时执行 restart/reload 类命令（stop/kill 放行） |
+| 不创建 .env 文件 | 用 write/edit 写 `.env`、`.env.*`（`.env.example` 除外） |
+| 不用外部 CDN | 用 write/edit 往代码文件写 CDN 地址 |
+| 密码不用弱哈希 | 代码文件里同时出现 password/passwd/pwd 与 md5/sha1 哈希调用 |
+| 禁止强制推送 | `git push --force` / `-f` |
 
 ## 安装
 
@@ -20,7 +24,7 @@ DSH 插件：在工具调用执行前按规则拦截。内置 5 条默认规则�
 
 ## 规则文件
 
-- 仓库自带 `rules.template.json`（就是内置 5 条默认规则）；首次启动也会自动生成 `~/.dsh/rule-guard.rules.json`，可直接编辑，保存即时生效。
+- 仓库自带 `rules.template.json`（就是内置 9 条默认规则）；首次启动也会自动生成 `~/.dsh/rule-guard.rules.json`，可直接编辑，保存即时生效。
 - 想自己改规则：复制或替换 `rules.template.json` 里的内容到 `~/.dsh/rule-guard.rules.json`，或在设置页里编辑 JSON 保存。
 - 规则开关存在 `~/.dsh/rule-guard.json`。
 - 规则格式说明见 `docs/AUTHORING.md`；自检：`node scripts/validate-rules.mjs ~/.dsh/rule-guard.rules.json`。

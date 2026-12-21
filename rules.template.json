@@ -76,6 +76,71 @@
         "cwdHasFile": "go.mod"
       },
       "reason": "Go 项目不能重启进程：重启由用户在宝塔手动操作。可以只做 go build 编译替换；用户要求停止某个进程时可执行 systemctl stop / supervisorctl stop / kill 指定进程。请只编译并告诉用户去宝塔重启。"
+    },
+    {
+      "id": "no-env-file",
+      "title": "不创建 .env 文件",
+      "description": "用 write/edit 写 .env 或 .env.* 文件时直接拒绝（.env.example 除外）。",
+      "action": "deny",
+      "match": {
+        "tool": [
+          "write",
+          "edit"
+        ],
+        "argumentsRegex": "\"file_path\":\"[^\"]*[.]env(?:[.][^\"]*)?\"",
+        "argumentsNotRegex": "\"file_path\":\"[^\"]*[.]env[.]example\""
+      },
+      "reason": "不用 .env 文件：配置写在代码内的配置模块里，密钥不进仓库。请改用配置模块，或把说明写进文档。"
+    },
+    {
+      "id": "no-cdn",
+      "title": "不用外部 CDN",
+      "description": "用 write/edit 在代码文件里写入外部 CDN 地址时直接拒绝（资源必须下载到本地）。",
+      "action": "deny",
+      "match": {
+        "tool": [
+          "write",
+          "edit"
+        ],
+        "argumentsRegex": [
+          "\"file_path\":\"[^\"]*[.](html|htm|js|mjs|cjs|ts|tsx|jsx|vue|php|py|go|css)\"",
+          "cdn[.]jsdelivr[.]net|unpkg[.]com|cdnjs[.]cloudflare[.]com|https?://cdn[.]"
+        ]
+      },
+      "reason": "禁止引用外部 CDN：资源必须下载到本地，离线也要可用。请把文件放到本地静态目录再引用。"
+    },
+    {
+      "id": "no-weak-password-hash",
+      "title": "密码不用弱哈希",
+      "description": "在代码文件里写密码相关代码同时出现 md5/sha1 哈希时直接拒绝。",
+      "action": "deny",
+      "match": {
+        "tool": [
+          "write",
+          "edit"
+        ],
+        "commandRegexFlags": "i",
+        "argumentsRegex": [
+          "\"file_path\":\"[^\"]*[.](php|js|mjs|cjs|ts|tsx|jsx|vue|go|py|java|rs)\"",
+          "(password|passwd|pwd)",
+          "(md5|sha1)[(]"
+        ]
+      },
+      "reason": "密码不能使用 md5/sha1 等弱哈希：账号密码用 Argon2id（PHP 用 password_hash(..., PASSWORD_ARGON2ID)，其他语言用对应库），按 password-login 技能的参数与限流要求实现。"
+    },
+    {
+      "id": "no-force-push",
+      "title": "禁止强制推送",
+      "description": "git push 带 --force / -f 时直接拒绝（来自 code-review 提交准备规范）。",
+      "action": "deny",
+      "match": {
+        "tool": [
+          "bash",
+          "pwsh"
+        ],
+        "commandRegex": "\\bgit\\s+push\\b[^;&|]*(?:--force(?:-with-lease|-if-includes)?|\\s-f)(?:\\s|$)"
+      },
+      "reason": "禁止 git push --force / -f：非快进时先 git fetch 看清楚再决定，不能强推覆盖远端。"
     }
   ]
 }
