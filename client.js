@@ -67,6 +67,7 @@ window.__ModuleLoader__.load({
       const saveRules = () => post('/rule-guard/rules', { text }, data => { applyState(data); setNotice('已保存，' + data.rules.length + ' 条规则生效'); });
       const resetRules = () => { if (window.confirm('恢复默认规则？当前规则会被覆盖。')) post('/rule-guard/reset', {}, data => { applyState(data); setNotice('已恢复默认规则'); }); };
       const test = () => post('/rule-guard/test', { command }, data => setResult(data));
+      const setAction = (rule, action) => post('/rule-guard/action', { id: rule.id, action }, applyState);
       const copyPrompt = () => {
         if (navigator.clipboard) navigator.clipboard.writeText(PROMPT).then(() => setNotice('提示词已复制，粘贴给任意支持读文件的模型即可')).catch(() => setNotice('复制失败，请手动选中下方提示词'));
         else setNotice('浏览器不支持自动复制，请手动选中下方提示词');
@@ -109,7 +110,13 @@ window.__ModuleLoader__.load({
                     h('div', { style: { ...MUTED, marginTop: '2px' } }, rule.description),
                     h('div', { style: { fontSize: '11px', opacity: 0.55, marginTop: '4px', fontFamily: 'ui-monospace, Consolas, monospace' } }, rule.id),
                   ),
-                  h('span', { style: TAG }, ACTION_LABEL[rule.action] || rule.action),
+                  h('select', {
+                    style: { ...TAG, border: '1px solid rgba(128,128,128,0.3)', padding: '3px 6px', cursor: 'pointer', fontFamily: 'inherit' },
+                    value: rule.action,
+                    onChange: event => setAction(rule, event.target.value),
+                  }, Object.keys(ACTION_LABEL).filter(key => key !== 'allow').map(key =>
+                    h('option', { key, value: key }, ACTION_LABEL[key]),
+                  )),
                   h('label', { style: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap', minWidth: '62px', minHeight: '32px' } },
                     h('input', { type: 'checkbox', checked: rule.enabled, onChange: () => toggle(rule) }),
                     rule.enabled ? '启用' : '关闭'),

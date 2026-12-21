@@ -138,6 +138,29 @@ export function apply(ctx) {
     }))
     host.effect(() => host.webServer.register({
       kind: 'exact',
+      path: '/rule-guard/action',
+      handler: async (request, response) => {
+        if (request.method !== 'POST') { response.writeHead(405, { allow: 'POST' }); response.end(); return }
+        if (!sameOrigin(request)) { response.writeHead(403); response.end(); return }
+        let body
+        try { body = await readJsonBody(request, MAX_BODY_BYTES) } catch { sendJson(response, 400, { error: 'invalid JSON body' }); return }
+        const id = body && typeof body.id === 'string' ? body.id : ''
+        const action = body && body.action
+        if (action !== 'deny' && action !== 'ask') { sendJson(response, 400, { error: 'action 只能是 deny 或 ask' }); return }
+        let raw
+        try { raw = JSON.parse(readFileSync(RULES_PATH, 'utf8')) } catch (error) { sendJson(response, 500, { error: `读取规则文件失败：${error.message}` }); return }
+        const item = Array.isArray(raw.rules) ? raw.rules.find(rule => rule && rule.id === id) : undefined
+        if (!item) { sendJson(response, 404, { error: 'unknown rule' }); return }
+        item.action = action
+        const { errors } = validateRules(raw)
+        if (errors.length > 0) { sendJson(response, 400, { error: errors.join('；') }); return }
+        saveJson(RULES_PATH, raw)
+        cache = readRulesFile()
+        sendJson(response, 200, statePayload())
+      },
+    }))
+    host.effect(() => host.webServer.register({
+      kind: 'exact',
       path: '/rule-guard/test',
       handler: async (request, response) => {
         if (request.method !== 'POST') { response.writeHead(405, { allow: 'POST' }); response.end(); return }
