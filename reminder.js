@@ -141,10 +141,7 @@ export function installProgressGate(ctx, progressLimitMs = PROGRESS_LIMIT_MS, de
     if (!agent || isSubagent(agent)) return next()
     const state = stateOf(ctx, agent)
     if (state.expiredAt > 0) return next()
-    let running = 0
-    const subagents = service(ctx, 'subagents')
-    try { if (subagents && typeof subagents.capacityOf === 'function') running = subagents.capacityOf(agent).running } catch {}
-    if (running === 0) running = treeAgents(ctx, idOf(agent)).filter(item => item !== agent && item.status === 'running').length
+    const running = treeAgents(ctx, idOf(agent)).filter(item => item !== agent && item.status === 'running').length
     if (running > 0) {
       try { agent.steer(notice(`还有 ${running} 个子代理在运行，本轮不能现在结束；等它们完成并核实结果后再答复。5 分钟总时限仍在计时。`)) } catch {}
     }
