@@ -1,5 +1,5 @@
 /** Rule engine for rule-guard: load, validate, and match configurable rules against tool calls. */
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -118,6 +118,7 @@ function validateRule(item, index, ids) {
 
 export function writeDefaultRules() {
   if (existsSync(RULES_PATH)) return
+  mkdirSync(join(homedir(), '.dsh'), { recursive: true })
   writeFileSync(RULES_PATH, JSON.stringify(DEFAULT_RULES, null, 2) + '\n', 'utf8')
 }
 
