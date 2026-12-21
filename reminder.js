@@ -10,13 +10,13 @@ const HARD_REASON = '本轮已超过 20 分钟总时限，判定失败并中止'
 /** Always-on gates enforced in hooks; not toggleable from the settings rule list. */
 export const GATES = [
   { id: 'progress-calls', title: '连续 5 次工具调用没有可见文字就拦截', description: '主会话连续 5 次工具调用都没有给用户发出可见文字时，第 6 次工具调用直接拒绝，必须先发进度文字；发出文字后计数清零并继续当前任务；前 5 次命令会完整跑完，不打断。' },
-  { id: 'deadline-idle', title: '5 分钟无进展判失败，有进展续期', description: '每条用户消息到达时开始计时；工具完成、模型推进或可见文字都算进展并续满 5 分钟。连续 5 分钟没有任何进展就判定失败并写入说明，不打断已发起的命令。' },
-  { id: 'deadline-hard', title: '单条用户消息总硬顶 20 分钟', description: '无论进展如何，单条用户消息最多 20 分钟，到点判定失败并写入说明。主会话和所有子代理共用同一个计时。' },
+  { id: 'deadline-idle', title: '5 分钟无进展判失败，有进展续期', description: '每条用户消息到达时开始计时；工具完成、模型推进或可见文字都算进展并续满 5 分钟。连续 5 分钟没有任何进展就判定失败并写入说明；有命令正在运行时不会判定，等命令跑完再算。' },
+  { id: 'deadline-hard', title: '单条用户消息总硬顶 20 分钟', description: '无论进展如何，单条用户消息最多 20 分钟，到点判定失败并写入说明；同样不会打断正在运行的命令。主会话和所有子代理共用同一个计时。' },
   { id: 'subagent-pending', title: '子代理未完成不能提前收尾', description: '还有运行中的子代理时主会话想结束回合，会被送回提醒，要求等子代理完成并核实结果。' },
   { id: 'subagent-cap', title: '同时最多 4 个子代理', description: 'profile 的 maxActiveSubagents 限制为 4；除非用户主动要求调高。' },
 ]
 
-/** Root-session id -> { lastVisibleAt, deadlineAt, hardDeadlineAt, timer, expiredAt, expiredReason, lastUserId }. */
+/** Root-session id -> { lastVisibleAt, silentCalls, pendingResume, inFlight, deadlineAt, hardDeadlineAt, timer, expiredAt, expiredReason, lastUserId }. */
 const budgets = new Map()
 
 function service(ctx, name) {
@@ -53,7 +53,7 @@ function rootIdOf(ctx, agent) {
 }
 
 function newState() {
-  return { lastVisibleAt: Date.now(), silentCalls: 0, pendingResume: false, deadlineAt: 0, hardDeadlineAt: 0, timer: undefined, expiredAt: 0, expiredReason: '', lastUserId: '' }
+  return { lastVisibleAt: Date.now(), silentCalls: 0, pendingResume: false, inFlight: 0, deadlineAt: 0, hardDeadlineAt: 0, timer: undefined, expiredAt: 0, expiredReason: '', lastUserId: '' }
 }
 
 function stateOf(ctx, agent) {
@@ -107,6 +107,9 @@ function armDeadline(ctx, rootId, state) {
   const remaining = Math.max(0, target - Date.now())
   state.timer = setTimeout(() => {
     const now = Date.now()
+    // A running command is real work; do not fail the round while one is in flight.
+    // post-execute will renew the window when it finishes (or expire then if the hard cap passed).
+    if (state.inFlight > 0) return
     if (state.hardDeadlineAt > 0 && now >= state.hardDeadlineAt) expire(ctx, rootId, HARD_REASON)
     else if (state.deadlineAt > 0 && now >= state.deadlineAt) expire(ctx, rootId, IDLE_REASON)
     else armDeadline(ctx, rootId, state)
@@ -124,6 +127,7 @@ function startBudget(ctx, agent, idleMs, hardMs, messageId = '') {
   state.lastVisibleAt = now
   state.silentCalls = 0
   state.pendingResume = false
+  state.inFlight = 0
   state.expiredAt = 0
   state.expiredReason = ''
   state.lastUserId = messageId
@@ -181,7 +185,9 @@ export function installProgressGate(ctx, progressLimitCalls = PROGRESS_LIMIT_CAL
   ctx.on('tools/post-execute', async (exec, result, next) => {
     if (exec.agent && exec.parent === undefined) {
       const state = stateOf(ctx, exec.agent)
+      state.inFlight = Math.max(0, state.inFlight - 1)
       state.silentCalls += 1
+      // Completion is progress: renew first, then expire only if the hard cap has already passed.
       renew(ctx, rootIdOf(ctx, exec.agent), idleMs)
     }
     return next()
@@ -228,15 +234,16 @@ export function installProgressGate(ctx, progressLimitCalls = PROGRESS_LIMIT_CAL
       expire(ctx, rootIdOf(ctx, exec.agent), IDLE_REASON)
       return { kind: 'deny', reason: `${IDLE_REASON}。本轮判定失败，立即停止。` }
     }
-    if (isSubagent(exec.agent)) return next()
-    if (state.silentCalls < progressLimitCalls) {
-      state.pendingResume = false
-      return next()
+    if (!isSubagent(exec.agent) && state.silentCalls >= progressLimitCalls) {
+      state.pendingResume = true
+      return {
+        kind: 'deny',
+        reason: `你已经连续 ${state.silentCalls} 次工具调用没有给用户发出可见文字回复了，这次工具调用被拦截。现在必须先输出一条给用户看的文字消息（说明正在做什么、已经查到什么、下一步做什么），发完后立刻继续当前任务，不用等用户回复；发出文字后计数清零、工具恢复。`,
+      }
     }
-    state.pendingResume = true
-    return {
-      kind: 'deny',
-      reason: `你已经连续 ${state.silentCalls} 次工具调用没有给用户发出可见文字回复了，这次工具调用被拦截。现在必须先输出一条给用户看的文字消息（说明正在做什么、已经查到什么、下一步做什么），发完后立刻继续当前任务，不用等用户回复；发出文字后计数清零、工具恢复。`,
-    }
+    state.pendingResume = false
+    const decision = await next()
+    if (decision && decision.kind === 'allow') state.inFlight += 1
+    return decision
   })
 }
