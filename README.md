@@ -20,7 +20,8 @@ DSH 插件：在工具调用执行前按规则拦截。内置 5 条默认规则�
 
 ## 规则文件
 
-- 首次启动会自动生成 `~/.dsh/rule-guard.rules.json`（内容即内置默认规则），可直接编辑，保存即时生效。
+- 仓库自带 `rules.template.json`（就是内置 5 条默认规则）；首次启动也会自动生成 `~/.dsh/rule-guard.rules.json`，可直接编辑，保存即时生效。
+- 想自己改规则：复制或替换 `rules.template.json` 里的内容到 `~/.dsh/rule-guard.rules.json`，或在设置页里编辑 JSON 保存。
 - 规则开关存在 `~/.dsh/rule-guard.json`。
 - 规则格式说明见 `docs/AUTHORING.md`；自检：`node scripts/validate-rules.mjs ~/.dsh/rule-guard.rules.json`。
 
@@ -32,4 +33,5 @@ DSH 插件：在工具调用执行前按规则拦截。内置 5 条默认规则�
 | `rules.js` | 默认规则 + 匹配逻辑 |
 | `client.js` | 设置页「规则守卫」 |
 | `docs/AUTHORING.md` | 给第三方模型看的规则写法 |
+| `rules.template.json` | 内置默认规则模板，可直接复制替换 |
 | `scripts/validate-rules.mjs` | 规则文件自检 |

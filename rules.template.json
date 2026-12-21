@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "git-init-ask",
+      "title": "不擅自 git init",
+      "description": "执行 git init 时直接拒绝，AI 会收到原因提示。",
+      "action": "deny",
+      "match": {
+        "tool": [
+          "bash",
+          "pwsh"
+        ],
+        "commandRegex": "\\bgit\\s+init\\b"
+      },
+      "reason": "不能擅自 git init：创建仓库前必须先向用户说明并征得同意，由用户确认后再执行。请先把计划告诉用户。"
+    },
+    {
+      "id": "commit-no-verify",
+      "title": "禁止 --no-verify 跳过检查",
+      "description": "git commit 带 --no-verify 时直接拒绝。",
+      "action": "deny",
+      "match": {
+        "tool": [
+          "bash",
+          "pwsh"
+        ],
+        "commandRegex": [
+          "\\bgit\\s+commit\\b",
+          "(^|\\s)--no-verify(\\s|$)"
+        ]
+      },
+      "reason": "禁止用 --no-verify 跳过提交前八项检查，去掉该参数后再提交。"
+    },
+    {
+      "id": "commit-repo-root",
+      "title": "提交前确认仓库根",
+      "description": "git commit 时仓库根不是当前工作目录则直接拒绝。",
+      "action": "deny",
+      "match": {
+        "tool": [
+          "bash",
+          "pwsh"
+        ],
+        "commandRegex": "\\bgit\\s+commit\\b",
+        "repoRootMismatch": true
+      },
+      "reason": "仓库根不是当前工作目录，不能直接提交。请先切到仓库根再提交，或向用户说明当前路径与仓库根不一致并征得同意。"
+    },
+    {
+      "id": "chown-scope",
+      "title": "chown 只落在站点目录",
+      "description": "命令里出现 /www/wwwroot/ 之外的绝对路径且包含 chown 时直接拒绝。",
+      "action": "deny",
+      "match": {
+        "tool": [
+          "bash",
+          "pwsh"
+        ],
+        "commandRegex": "\\bchown\\b",
+        "commandPathOutside": "/www/wwwroot/"
+      },
+      "reason": "chown 目标 {{path}} 不在 /www/wwwroot/ 内，拒绝执行。"
+    },
+    {
+      "id": "go-no-restart",
+      "title": "Go 项目不重启进程",
+      "description": "Go 项目里执行重启类命令（restart/reload/try-restart）时直接拒绝；停止进程（stop/kill）不受这条限制。",
+      "action": "deny",
+      "match": {
+        "tool": [
+          "bash",
+          "pwsh"
+        ],
+        "commandRegex": "(?:^|[;&|]\\s*)(?:sudo\\s+)?(?:[\\w./-]*/)?restart(?:\\.sh)?(?:\\s|$)|\\b(?:systemctl|service|supervisorctl|pm2|docker)\\s+[^;&|]*\\b(?:restart|reload|try-restart)\\b",
+        "cwdHasFile": "go.mod"
+      },
+      "reason": "Go 项目不能重启进程：重启由用户在宝塔手动操作。可以只做 go build 编译替换；用户要求停止某个进程时可执行 systemctl stop / supervisorctl stop / kill 指定进程。请只编译并告诉用户去宝塔重启。"
+    }
+  ]
+}
