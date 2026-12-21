@@ -159,6 +159,21 @@ function wikiGateAllows(name) {
   return WIKI_ALLOW_PREFIXES.some(prefix => name.startsWith(prefix))
 }
 
+/** wiki 知识库 MCP 是否可用：没有配置或未连接时放行，避免提示模型去调不存在的工具。 */
+function wikiToolsAvailable(ctx) {
+  const manager = service(ctx, 'mcpManager')
+  if (!manager || typeof manager.list !== 'function') return true
+  let servers
+  try {
+    servers = manager.list()
+  } catch {
+    return true
+  }
+  if (!Array.isArray(servers)) return true
+  const wiki = servers.find(server => server && server.name === 'wiki')
+  return Boolean(wiki && wiki.status && wiki.status.state === 'connected')
+}
+
 /** 安装「每轮首次操作前先用知识库」闸门：根调用与 PTC 内部调用都检查，子代理不拦。 */
 export function installWikiFirstGate(ctx) {
   ctx.on('tools/pre-execute', async (exec, next) => {
@@ -170,13 +185,18 @@ export function installWikiFirstGate(ctx) {
       return next()
     }
     if (wikiGateAllows(exec.name)) return next()
-    // PTC 下 kb_* 是程序内绑定的工具，顶层工具列表里不一定看得到；
-    // 每轮最多拦一次，拦过之后自动放行，既提醒到位又不会把本轮卡死。
-    if (state.wikiDenials >= 1) {
+    // 知识库不可用时直接放行；可用时必须真调过 kb_* 才放行。
+    if (!wikiToolsAvailable(ctx)) {
       state.wikiTried = true
       return next()
     }
-    state.wikiDenials = 1
+    // PTC 下 kb_* 是程序内绑定的工具，顶层工具列表里不一定看得到；
+    // 连续拦 3 次仍没调就放行，避免死锁，但不会拦一次就放行。
+    if (state.wikiDenials >= 3) {
+      state.wikiTried = true
+      return next()
+    }
+    state.wikiDenials += 1
     return {
       kind: 'deny',
       reason: `每轮首次操作前必须先用知识库：先调用 wiki 的 kb_context（没有 project_id 时先读当前仓库 .git/repo-wiki-project-id）或 kb_project 的 list 确认，再动手。这次的 ${exec.name} 已拦截。`,
