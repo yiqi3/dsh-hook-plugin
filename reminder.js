@@ -137,15 +137,14 @@ export function installProgressGate(ctx, progressLimitMs = PROGRESS_LIMIT_MS, de
       stateOf(ctx, agent).lastVisibleAt = Date.now()
     }
   })
-  ctx.on('agent/turn-stopping', ({ agent }, next) => {
-    if (!agent || isSubagent(agent)) return next()
+  ctx.on('agent/turn-stopping', ({ agent }) => {
+    if (!agent || isSubagent(agent)) return
     const state = stateOf(ctx, agent)
-    if (state.expiredAt > 0) return next()
+    if (state.expiredAt > 0) return
     const running = treeAgents(ctx, idOf(agent)).filter(item => item !== agent && item.status === 'running').length
     if (running > 0) {
       try { agent.steer(notice(`还有 ${running} 个子代理在运行，本轮不能现在结束；等它们完成并核实结果后再答复。5 分钟总时限仍在计时。`)) } catch {}
     }
-    return next()
   })
   ctx.on('session/event', (session, event) => {
     if (!session || !event || event.type !== 'turn/end') return
