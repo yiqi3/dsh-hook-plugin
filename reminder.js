@@ -1,7 +1,7 @@
 /** Progress and deadline gates: silent tool calls need visible text, and each user message gets a renewable idle budget with a hard cap. */
 import { randomUUID } from 'node:crypto'
 
-const PROGRESS_LIMIT_MS = 60_000
+const PROGRESS_LIMIT_CALLS = 3
 const IDLE_LIMIT_MS = 5 * 60_000
 const HARD_LIMIT_MS = 20 * 60_000
 const IDLE_REASON = '本轮已连续 5 分钟没有进展，判定失败并中止'
@@ -9,7 +9,7 @@ const HARD_REASON = '本轮已超过 20 分钟总时限，判定失败并中止'
 
 /** Always-on gates enforced in hooks; not toggleable from the settings rule list. */
 export const GATES = [
-  { id: 'progress-60s', title: '60 秒没有可见文字就拦截', description: '主会话超过 60 秒没给用户发可见文字，下一次工具调用直接拒绝，必须先发进度文字。' },
+  { id: 'progress-calls', title: '连续 3 次工具调用没有可见文字就拦截', description: '主会话连续 3 次工具调用都没有给用户发出可见文字时，下一次工具调用直接拒绝，必须先发进度文字；发出文字后计数清零。不打断已发起的命令。' },
   { id: 'deadline-idle', title: '5 分钟无进展判失败，有进展续期', description: '每条用户消息到达时开始计时；工具完成、模型推进或可见文字都算进展并续满 5 分钟。连续 5 分钟没有任何进展就判定失败并写入说明，不打断已发起的命令。' },
   { id: 'deadline-hard', title: '单条用户消息总硬顶 20 分钟', description: '无论进展如何，单条用户消息最多 20 分钟，到点判定失败并写入说明。主会话和所有子代理共用同一个计时。' },
   { id: 'subagent-pending', title: '子代理未完成不能提前收尾', description: '还有运行中的子代理时主会话想结束回合，会被送回提醒，要求等子代理完成并核实结果。' },
@@ -53,7 +53,7 @@ function rootIdOf(ctx, agent) {
 }
 
 function newState() {
-  return { lastVisibleAt: Date.now(), deadlineAt: 0, hardDeadlineAt: 0, timer: undefined, expiredAt: 0, expiredReason: '', lastUserId: '' }
+  return { lastVisibleAt: Date.now(), silentCalls: 0, deadlineAt: 0, hardDeadlineAt: 0, timer: undefined, expiredAt: 0, expiredReason: '', lastUserId: '' }
 }
 
 function stateOf(ctx, agent) {
@@ -122,6 +122,7 @@ function startBudget(ctx, agent, idleMs, hardMs, messageId = '') {
   state.deadlineAt = now + idleMs
   state.hardDeadlineAt = now + hardMs
   state.lastVisibleAt = now
+  state.silentCalls = 0
   state.expiredAt = 0
   state.expiredReason = ''
   state.lastUserId = messageId
@@ -138,8 +139,8 @@ function renew(ctx, rootId, idleMs) {
   armDeadline(ctx, rootId, state)
 }
 
-/** Install progress, renewable idle deadline, hard cap, and premature-finish gates. */
-export function installProgressGate(ctx, progressLimitMs = PROGRESS_LIMIT_MS, idleMs = IDLE_LIMIT_MS, hardMs = HARD_LIMIT_MS) {
+/** Install silent-call progress gate, renewable idle deadline, hard cap, and premature-finish gates. */
+export function installProgressGate(ctx, progressLimitCalls = PROGRESS_LIMIT_CALLS, idleMs = IDLE_LIMIT_MS, hardMs = HARD_LIMIT_MS) {
   if (typeof ctx.effect === 'function') {
     ctx.effect(() => () => {
       for (const state of budgets.values()) if (state.timer !== undefined) clearTimeout(state.timer)
@@ -169,11 +170,16 @@ export function installProgressGate(ctx, progressLimitMs = PROGRESS_LIMIT_MS, id
     if (chunk.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text.trim() !== '') {
       const state = stateOf(ctx, agent)
       state.lastVisibleAt = Date.now()
+      state.silentCalls = 0
       renew(ctx, rootIdOf(ctx, agent), idleMs)
     }
   })
   ctx.on('tools/post-execute', async (exec, result, next) => {
-    if (exec.agent && exec.parent === undefined) renew(ctx, rootIdOf(ctx, exec.agent), idleMs)
+    if (exec.agent && exec.parent === undefined) {
+      const state = stateOf(ctx, exec.agent)
+      state.silentCalls += 1
+      renew(ctx, rootIdOf(ctx, exec.agent), idleMs)
+    }
     return next()
   })
   ctx.on('agent/turn-stopping', ({ agent }) => {
@@ -209,12 +215,10 @@ export function installProgressGate(ctx, progressLimitMs = PROGRESS_LIMIT_MS, id
       return { kind: 'deny', reason: `${IDLE_REASON}。本轮判定失败，立即停止。` }
     }
     if (isSubagent(exec.agent)) return next()
-    const silenceMs = now - state.lastVisibleAt
-    if (silenceMs < progressLimitMs) return next()
-    const seconds = Math.round(silenceMs / 1000)
+    if (state.silentCalls < progressLimitCalls) return next()
     return {
       kind: 'deny',
-      reason: `你已经 ${seconds} 秒没有给用户发出可见文字回复了，工具调用被拦截。现在必须先输出一条给用户看的文字消息（说明正在做什么、已经查到什么、下一步做什么），不能再调用任何工具；发出文字后工具才会恢复。`,
+      reason: `你已经连续 ${state.silentCalls} 次工具调用没有给用户发出可见文字回复了，这次工具调用被拦截。现在必须先输出一条给用户看的文字消息（说明正在做什么、已经查到什么、下一步做什么），不能再调用任何工具；发出文字后计数清零、工具恢复。`,
     }
   })
 }
