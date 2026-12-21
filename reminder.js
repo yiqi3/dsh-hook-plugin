@@ -1,59 +1,45 @@
-/** Read-only tool streak reminder: inject one progress line after N consecutive read-only calls. */
-import { randomUUID } from 'node:crypto'
+/** Progress gate: block further tool calls until the agent has sent the user visible text. */
+const DEFAULT_THRESHOLD_MS = 60_000
 
-const READ_TOOLS = new Set([
-  'read', 'read_image', 'glob', 'grep', 'cache_search', 'web_fetch', 'web_search',
-  'kb_search', 'kb_read_knowledge', 'kb_memory_read', 'kb_stats',
-  'kb_prepare', 'timeline_read', 'timeline_pull', 'list_agents', 'job_output', 'job_list',
-  'research', 'domain_search', 'platform_search', 'video_search', 'weather', 'scholar_fulltext',
-  'scholar_citations', 'advanced_search', 'multi_search',
-])
+/** Per-agent silence state; `lastVisibleAt` resets on user input or visible assistant text. */
+const states = new WeakMap()
 
-const READ_ONLY_COMMAND = /^\s*(ls|cat|head|tail|sed\s+-n|grep|rg|find|pwd|wc|stat|file|du|df|which|command\s+-v|git\s+(log|status|diff|show|remote|branch|rev-parse)|echo|true)\b/
-const WRITE_MARKER = /[>]|<<|\btee\b|\bsed\s+-i\b|\brm\b|\bmv\b|\bcp\b|\bmkdir\b|\btouch\b|\bchmod\b|\bchown\b|\bfind\b[^\n]*(?:-delete|-exec)|\bgit\s+(?:commit|push|pull|checkout|reset|add|merge|rebase)\b/
-
-/** Whether a tool call only reads and makes no file changes. */
-export function isReadOnlyCall(name, args) {
-  if (READ_TOOLS.has(name)) return true
-  if (name === 'bash' || name === 'pwsh') {
-    const command = args && typeof args === 'object' && typeof args.command === 'string' ? args.command : ''
-    if (!command || WRITE_MARKER.test(command)) return false
-    return READ_ONLY_COMMAND.test(command)
+function stateOf(agent) {
+  let state = states.get(agent)
+  if (state === undefined) {
+    state = { lastVisibleAt: Date.now() }
+    states.set(agent, state)
   }
-  return false
+  return state
 }
 
-function progressReminder(count) {
-  return Object.freeze({
-    id: randomUUID(),
-    role: 'user',
-    content: [{ type: 'text', text: `已连续 ${count} 次只读调用没有改动；用一行报进度：已查到什么、下一步做什么；有结论就停，不再复核。` }],
-    source: { kind: 'rule-guard', form: 'notice', summary: `连续 ${count} 次只读调用` },
-  })
-}
-
-/** Count consecutive read-only calls per agent; at every `threshold`, attach one progress line to the result. */
-export function installReadOnlyReminder(ctx, threshold = 5) {
-  const streaks = new WeakMap()
-  ctx.on('tools/post-execute', async (exec, result, next) => {
-    const decision = await next()
-    if (!exec.agent) return decision
-    if (isReadOnlyCall(exec.name, exec.arguments)) {
-      const state = streaks.get(exec.agent) ?? { count: 0, reported: 0 }
-      state.count += 1
-      streaks.set(exec.agent, state)
-    } else if (exec.name !== 'run_code') {
-      streaks.delete(exec.agent)
-      return decision
-    }
-    const state = streaks.get(exec.agent)
-    if (!state || exec.parent !== undefined) return decision
-    if (state.count - state.reported < threshold) return decision
-    state.reported = state.count
-    return { ...decision, additionalContexts: [progressReminder(state.count), ...(decision.additionalContexts ?? [])] }
-  })
+/** Install the gate: after `thresholdMs` without visible output, deny the next top-level tool call. */
+export function installProgressGate(ctx, thresholdMs = DEFAULT_THRESHOLD_MS) {
   ctx.on('agent/pre-step', ({ agent, messages }, next) => {
-    if (messages.some(message => message.source && message.source.kind === 'user')) streaks.delete(agent)
+    const state = stateOf(agent)
+    if (messages.some(message => message.source && message.source.kind === 'user')) {
+      state.lastVisibleAt = Date.now()
+    }
     return next()
+  })
+  ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+    if (frame.type !== 'chunk') return
+    const chunk = frame.chunk
+    if (chunk.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text.trim() !== '') {
+      stateOf(agent).lastVisibleAt = Date.now()
+    }
+  })
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    if (!exec.agent || exec.parent !== undefined) return next()
+    const depth = exec.agent.session && exec.agent.session.header && exec.agent.session.header.delegationDepth
+    if (typeof depth === 'number' && depth > 0) return next()
+    const state = stateOf(exec.agent)
+    const silenceMs = Date.now() - state.lastVisibleAt
+    if (silenceMs < thresholdMs) return next()
+    const seconds = Math.round(silenceMs / 1000)
+    return {
+      kind: 'deny',
+      reason: `你已经 ${seconds} 秒没有给用户发出可见文字回复了，工具调用被拦截。现在必须先输出一条给用户看的文字消息（说明正在做什么、已经查到什么、下一步做什么），不能再调用任何工具；发出文字后工具才会恢复。`,
+    }
   })
 }
