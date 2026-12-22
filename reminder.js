@@ -170,7 +170,18 @@ function isWikiMarkerRead(exec) {
 }
 
 /** wiki 知识库 MCP 是否可用：没有配置或未连接时放行，避免提示模型去调不存在的工具。 */
-function wikiToolsAvailable(ctx) {
+function wikiToolsAvailable(ctx, agent) {
+  // 连接器插件动态挂载的 wiki 不进入 mcpManager.list()（那是 profile 静态配置名单），
+  // 先读 Host 工具注册表里实际存在的 mcp__wiki__* 名称；有就算可用，避免误判后直接放行。
+  const tools = service(ctx, 'tools')
+  try {
+    if (tools && typeof tools.getAll === 'function') {
+      const definitions = tools.getAll(agent)
+      if (Array.isArray(definitions) && definitions.some((item) => typeof item?.name === 'string' && item.name.startsWith('mcp__wiki__'))) return true
+    }
+  } catch {
+    // 注册表读取失败时退回旧判断，不因读取错误中断工具调用。
+  }
   const manager = service(ctx, 'mcpManager')
   if (!manager || typeof manager.list !== 'function') return true
   let servers
@@ -198,7 +209,7 @@ export function installWikiFirstGate(ctx) {
     // 读 .git/repo-wiki-project-id 是下一步调 kb_context 的准备，放行但不标记已查。
     if (isWikiMarkerRead(exec)) return next()
     // 知识库不可用时直接放行；可用时必须真调过 kb_* 才放行。
-    if (!wikiToolsAvailable(ctx)) {
+    if (!wikiToolsAvailable(ctx, exec.agent)) {
       state.wikiTried = true
       return next()
     }
@@ -211,7 +222,7 @@ export function installWikiFirstGate(ctx) {
     state.wikiDenials += 1
     return {
       kind: 'deny',
-      reason: `每轮首次操作前必须先用知识库：先调用 wiki 的 kb_context（project_id 从仓库根的 .git/repo-wiki-project-id 读取，read 这个文件已放行）或 kb_project 的 action=list 确认，再动手。没有标识或当前不是 Git 仓库时，不要擅自 git init，先用 kb_project 的 action=list 查或向用户确认。这次的 ${exec.name} 已拦截。`,
+      reason: `每轮首次操作前先用知识库，由你按当前任务自行选择合适的 kb_* 工具，不要急着直接 grep 或大范围搜索：理解代码/定位问题用 kb_context；查调用链、依赖或改动影响面用 kb_graph；确认项目或初始化用 kb_project（project_id 见仓库根的 .git/repo-wiki-project-id，读取该文件已放行）；看 Git 变更影响用 kb_changes；收尾用 kb_session_close；维护一致性用 kb_maintenance/其他。自己判断哪种能回答当前问题就用哪个，一次不够再换。没有 project_id 标识或当前不是 Git 仓库时，不要擅自 git init，先用 kb_project 的 action=list 查或向用户确认。这次的 ${exec.name} 已拦截。`,
     }
   })
 }
