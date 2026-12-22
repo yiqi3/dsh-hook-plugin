@@ -1,6 +1,6 @@
 // Settings section for Hook Guard: summary, always-on gates, searchable rule list, command test, and JSON editor.
 window.__ModuleLoader__.load({
-  id: '@local/rule-guard',
+  id: '@yiqirq/rule-guard',
   factory(require) {
     const React = require('react');
     const h = React.createElement;

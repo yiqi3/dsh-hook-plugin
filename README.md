@@ -53,9 +53,10 @@ DSH 插件：在工具调用执行前按规则拦截。内置 16 条默认规则
 
 ## 安装
 
-1. DSH 插件页 → 添加插件 → 填本地目录或 Git 地址。
-2. 或命令行：`dsh plugin install <本地目录或 Git 地址>`。
-3. 打开 **设置 → Hook 强制约束** 即可看到规则并逐条开关。
+1. npm 包：DSH 插件页 → 添加插件 → 填 `@yiqirq/rule-guard`，或命令行 `dsh plugin add @yiqirq/rule-guard`。
+2. Git 地址：填 `https://github.com/yiqi3/dsh-hook-plugin`，或命令行 `dsh plugin add github:yiqi3/dsh-hook-plugin`。
+3. 本地目录：填本机插件目录的绝对路径（如 `/root/.dsh/plugins/rule-guard`）。
+4. 打开 **设置 → Hook 强制约束** 即可看到规则并逐条开关。
 
 ## 规则文件
 

@@ -1,8 +1,15 @@
 {
-  "name": "@local/rule-guard",
+  "name": "@yiqirq/rule-guard",
   "version": "0.2.0",
-  "private": true,
   "description": "按规则文件在工具调用前拦截（deny/ask），设置页可编辑、测试规则，并附让任意模型生成规则的说明书。",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yiqi3/dsh-hook-plugin.git"
+  },
+  "homepage": "https://github.com/yiqi3/dsh-hook-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/yiqi3/dsh-hook-plugin/issues"
+  },
   "type": "module",
   "exports": {
     ".": "./index.js",
