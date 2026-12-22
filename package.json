@@ -1,6 +1,6 @@
 {
   "name": "@yiqirq/rule-guard",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "按规则文件在工具调用前拦截（deny/ask），设置页可编辑、测试规则，并附让任意模型生成规则的说明书。",
   "repository": {
     "type": "git",
