@@ -1,19 +1,20 @@
 # dsh-hook-plugin（Hook 强制约束）
 
-DSH 插件：在工具调用执行前按规则拦截。内置 16 条默认规则，克隆安装后即可直接使用，无需额外配置。
+DSH 插件：在工具调用执行前按规则拦截。内置 17 条默认规则，克隆安装后即可直接使用，无需额外配置。
 
 ## 内置规则（默认全为直接拒绝）
 
 | 规则 | 触发 |
 |---|---|
-
-每条规则的「触发后」可在设置页逐条切换「直接拒绝 / 先问你」，切换会写回规则文件；内置强制闸门不可关闭、不可切换。
-| 不擅自 git init | 命令里出现 `git init` |
+| 无 Git 仓库时先初始化 | 当前目录不在 Git 仓库内时，除 `git init` 外全部拒绝（含 write/edit/apply_patch） |
+| 已有仓库禁止重复初始化 | 当前目录已在 Git 仓库内时，拒绝 `git init` |
 | 禁止 --no-verify | `git commit --no-verify` |
 | 提交前确认仓库根 | `git commit` 时工作目录不是仓库根 |
 | chown 只落在站点目录 | `chown` 出现 `/www/wwwroot/` 之外的绝对路径 |
 | Go 项目不重启进程 | 有 `go.mod` 时执行 restart/reload 类命令（stop/kill 放行） |
 | 不创建 .env 文件 | 用 write/edit 写 `.env`、`.env.*`（`.env.example` 除外） |
+
+每条规则的「触发后」可在设置页逐条切换「直接拒绝 / 先问你」，切换会写回规则文件；内置强制闸门不可关闭、不可切换。
 | 不用外部 CDN | 用 write/edit 往代码文件写 CDN 地址 |
 | 密码不用弱哈希 | 代码文件里同时出现 password/passwd/pwd 与 md5/sha1 哈希调用 |
 | 禁止强制推送 | `git push --force` / `-f` |
@@ -32,7 +33,7 @@ DSH 插件：在工具调用执行前按规则拦截。内置 16 条默认规则
 - **20 分钟总硬顶**：单条用户消息最多 20 分钟，有进展也不能超过，到点判定失败并写入说明，同样不会打断正在运行的命令。
 - **不能提前收尾**：主会话在还有子代理运行时试图结束回合，会被送回一条提醒，要求等子代理完成并核实。
 - **子代理上限**：同时最多 4 个（除非用户在 profile 配置里主动调高）。
-- **每轮首次操作前先查知识库**：每条用户消息开始的新一轮里，第一次调用非知识库工具前必须先用 wiki 的 `kb_*` 工具查一次（`run_code`、`skill`、`ask_user_question`、`timeline_*`、wiki 工具本身与读取 `.git/repo-wiki-project-id` 的 `read` 放行，子代理不拦）。根调用和 PTC 程序内的嵌套调用都检查；必须真调过 `kb_*` 才放行（连续拦 3 次仍未调才兜底放行，避免死锁）。`mcpManager` 中名为 `wiki` 的 MCP 服务未配置或未连接时直接放行，不拦截；仓库没有标识时不要求 `git init`，按提示用 `kb_project` 的 `action=list` 查或问用户。
+- **每轮首次操作前先查知识库**：每条用户消息开始的新一轮里，第一次调用非知识库工具前必须先用 wiki 的 `kb_*` 工具查一次（`run_code`、`skill`、`ask_user_question`、`timeline_*`、wiki 工具本身与读取 `.git/repo-wiki-project-id` 的 `read` 放行，子代理不拦）。根调用和 PTC 程序内的嵌套调用都检查；必须真调过 `kb_*` 才放行（连续拦 3 次仍未调才兜底放行，避免死锁）。`mcpManager` 中名为 `wiki` 的 MCP 服务未配置或未连接时直接放行，不拦截；当前目录不在 Git 仓库内时放行，由无仓库规则要求先 `git init`；仓库没有标识时不要求 `git init`，按提示用 `kb_project` 的 `action=list` 查或问用户。
 
 ## 与 skill / AGENTS.md 的对应
 
@@ -40,7 +41,7 @@ DSH 插件：在工具调用执行前按规则拦截。内置 16 条默认规则
 
 | 来源 | 钩子硬拦截 | 脚本检查 | 只能靠模型/skill 判断 |
 |---|---|---|---|
-| AGENTS.md | git init、chown 范围、Go 不重启、连续 5 次无文字进度、5 分钟无进展 / 20 分钟硬顶、子代理收尾、每轮首次操作前先查知识库 | — | 先结论后依据、最小可用版本、先找后写 |
+| AGENTS.md | 无仓库强制初始化/有仓库禁止 git init、chown 范围、Go 不重启、连续 5 次无文字进度、5 分钟无进展 / 20 分钟硬顶、子代理收尾、每轮首次操作前先查知识库 | — | 先结论后依据、最小可用版本、先找后写 |
 | code-review | --no-verify、仓库根、强推、reset --hard/clean -f | pre-commit-check.sh、check-code-gate.sh | 测试是否真跑过、三项证据是否齐全 |
 | security | .env、弱密码哈希、弱加密、chmod 777、远程脚本管道、密钥写入 | 安全线索提示 | 注入、越权、CSRF、上传语义、错误泄露 |
 | crypto-conventions | AES-ECB/CBC、createCipher | — | AAD、nonce、签名防重放、密钥分层、轮换 |

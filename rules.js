@@ -11,12 +11,20 @@ export const DEFAULT_RULES = {
   version: 1,
   rules: [
     {
-      id: 'git-init-ask',
-      title: '不擅自 git init',
-      description: '执行 git init 时直接拒绝，AI 会收到原因提示。',
+      id: 'git-init-missing',
+      title: '无 Git 仓库时必须先初始化',
+      description: '当前工作目录不在 Git 仓库内时，除 git init 外的命令全部拒绝，迫使先初始化仓库。',
       action: 'deny',
-      match: { tool: ['bash', 'pwsh'], commandRegex: '\\bgit\\s+init\\b' },
-      reason: '不能擅自 git init：创建仓库前必须先向用户说明并征得同意，由用户确认后再执行。请先把计划告诉用户。',
+      match: { tool: ['bash', 'pwsh', 'write', 'edit', 'apply_patch'], cwdInGitRepo: false, commandNotRegex: '(?:^|[;&|]\\s*)git\\s+init\\b' },
+      reason: '当前目录还没有 Git 仓库：先执行 git init 初始化仓库，初始化完成前其他命令都会被拒绝；初始化后再继续任务。',
+    },
+    {
+      id: 'git-init-present',
+      title: '已有 Git 仓库禁止重复初始化',
+      description: '当前工作目录已在 Git 仓库内时，git init 直接拒绝。',
+      action: 'deny',
+      match: { tool: ['bash', 'pwsh'], cwdInGitRepo: true, commandRegex: '(?:^|[;&|]\\s*)git\\s+init\\b' },
+      reason: '当前目录已经在 Git 仓库内，禁止再次 git init；直接使用现有仓库继续任务。',
     },
     {
       id: 'commit-no-verify',
@@ -142,7 +150,7 @@ export const DEFAULT_RULES = {
 }
 
 const ACTIONS = new Set(['deny', 'ask'])
-const MATCH_KEYS = new Set(['tool', 'commandRegex', 'commandRegexFlags', 'commandNotRegex', 'argumentsRegex', 'argumentsNotRegex', 'cwdHasFile', 'repoRootMismatch', 'commandPathOutside'])
+const MATCH_KEYS = new Set(['tool', 'commandRegex', 'commandRegexFlags', 'commandNotRegex', 'argumentsRegex', 'argumentsNotRegex', 'cwdHasFile', 'cwdInGitRepo', 'repoRootMismatch', 'commandPathOutside'])
 const CONDITION_KEYS = [...MATCH_KEYS].filter(key => key !== 'tool')
 
 /** Validate a parsed rules document; invalid rules are reported and skipped. */
@@ -189,6 +197,7 @@ function validateRule(item, index, ids) {
     try { new RegExp(match[key], flags) } catch (error) { return { error: `${where}（${id}）${key} 无法编译：${error.message}` } }
   }
   if (match.cwdHasFile !== undefined && typeof match.cwdHasFile !== 'string') return { error: `${where}（${id}）cwdHasFile 必须是字符串` }
+  if (match.cwdInGitRepo !== undefined && typeof match.cwdInGitRepo !== 'boolean') return { error: `${where}（${id}）cwdInGitRepo 必须是布尔值` }
   if (match.repoRootMismatch !== undefined && match.repoRootMismatch !== true) return { error: `${where}（${id}）repoRootMismatch 只能写 true` }
   if (match.commandPathOutside !== undefined && (typeof match.commandPathOutside !== 'string' || !isAbsolute(match.commandPathOutside))) return { error: `${where}（${id}）commandPathOutside 必须是绝对路径` }
   ids.add(id)
@@ -249,6 +258,11 @@ function repoRootMismatch(cwd) {
   }
 }
 
+function cwdInGitRepo(cwd) {
+  const result = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd, encoding: 'utf8', timeout: 2000 })
+  return result.status === 0 && result.stdout.trim() === 'true'
+}
+
 function pathOutside(command, prefix) {
   const barePrefix = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix
   for (const raw of command.split(/\s+/)) {
@@ -278,6 +292,7 @@ function matchesRule(rule, exec, cwd, command) {
   }
   if (match.argumentsNotRegex !== undefined && new RegExp(match.argumentsNotRegex, flags).test(argsJson)) return false
   if (match.cwdHasFile !== undefined && !existsSync(join(cwd, match.cwdHasFile))) return false
+  if (match.cwdInGitRepo !== undefined && cwdInGitRepo(cwd) !== match.cwdInGitRepo) return false
   if (match.repoRootMismatch === true && !repoRootMismatch(cwd)) return false
   return true
 }

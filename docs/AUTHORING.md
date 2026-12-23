@@ -43,6 +43,7 @@
 | `argumentsNotRegex` | 字符串 | 参数 JSON 命中则不触发 |
 | `commandRegexFlags` | 字符串 | 正则标志，如 `i` |
 | `cwdHasFile` | 字符串 | 工作目录下存在该文件才触发（相对路径），如 `go.mod` |
+| `cwdInGitRepo` | 布尔值 | 工作目录是否在 Git 仓库内；`false` 表示当前目录还没有仓库（此时应强制先 `git init`），`true` 表示已在仓库内 |
 | `repoRootMismatch` | `true` | 当前工作目录不是 git 仓库根时触发 |
 | `commandPathOutside` | 绝对路径 | 命令里出现该路径之外的绝对路径时触发，`{{path}}` 会被替换成该路径 |
 
@@ -53,12 +54,20 @@
   "version": 1,
   "rules": [
     {
-      "id": "git-init-ask",
-      "title": "不擅自 git init",
-      "description": "执行 git init 时直接拒绝，AI 会收到原因提示。",
+      "id": "git-init-present",
+      "title": "已有 Git 仓库禁止重复初始化",
+      "description": "当前工作目录已在 Git 仓库内时，git init 直接拒绝。",
       "action": "deny",
-      "match": { "tool": ["bash", "pwsh"], "commandRegex": "\\bgit\\s+init\\b" },
-      "reason": "不能擅自 git init：创建仓库前必须先向用户说明并征得同意。请先把计划告诉用户。"
+      "match": { "tool": ["bash", "pwsh"], "cwdInGitRepo": true, "commandRegex": "(?:^|[;&|]\\s*)git\\s+init\\b" },
+      "reason": "当前目录已经在 Git 仓库内，禁止再次 git init。"
+    },
+    {
+      "id": "git-init-missing",
+      "title": "无 Git 仓库时必须先初始化",
+      "description": "当前工作目录不在 Git 仓库内时，除 git init 外的命令全部拒绝。",
+      "action": "deny",
+      "match": { "tool": ["bash", "pwsh", "write", "edit", "apply_patch"], "cwdInGitRepo": false, "commandNotRegex": "(?:^|[;&|]\\s*)git\\s+init\\b" },
+      "reason": "当前目录还没有 Git 仓库：先执行 git init，初始化完成前其他命令都会被拒绝。"
     },
     {
       "id": "no-rm-root",

@@ -1,5 +1,6 @@
 /** Progress and deadline gates: silent tool calls need visible text, and each user message gets a renewable idle budget with a hard cap. */
 import { randomUUID } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
 
 const PROGRESS_LIMIT_CALLS = 5
 const IDLE_LIMIT_MS = 5 * 60_000
@@ -169,6 +170,21 @@ function isWikiMarkerRead(exec) {
   return filePath.split('/').pop() === 'repo-wiki-project-id' && (filePath.startsWith('.git/') || filePath.includes('/.git/'))
 }
 
+/** 当前目录是否已在 Git 仓库内；无仓库时先让 git-init-missing 规则强制初始化，不拦成查知识库。 */
+function cwdInGitWorkTree(ctx, exec) {
+  const workingDirectory = service(ctx, 'workingDirectory')
+  let cwd = ''
+  try {
+    cwd = workingDirectory && typeof workingDirectory.get === 'function' ? workingDirectory.get(exec.agent) : process.cwd()
+  } catch {
+    cwd = process.cwd()
+  }
+  if (exec.arguments && typeof exec.arguments === 'object' && typeof exec.arguments.workdir === 'string' && exec.arguments.workdir.startsWith('/')) cwd = exec.arguments.workdir
+  if (typeof cwd !== 'string' || cwd === '') cwd = process.cwd()
+  const result = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd, encoding: 'utf8', timeout: 2000 })
+  return result.status === 0 && result.stdout.trim() === 'true'
+}
+
 /** wiki 知识库 MCP 是否可用：没有配置或未连接时放行，避免提示模型去调不存在的工具。 */
 function wikiToolsAvailable(ctx, agent) {
   // 连接器插件动态挂载的 wiki 不进入 mcpManager.list()（那是 profile 静态配置名单），
@@ -199,6 +215,7 @@ function wikiToolsAvailable(ctx, agent) {
 export function installWikiFirstGate(ctx) {
   ctx.on('tools/pre-execute', async (exec, next) => {
     if (!exec.agent || isSubagent(exec.agent)) return next()
+    if (!cwdInGitWorkTree(ctx, exec)) return next()
     const state = stateOf(ctx, exec.agent)
     if (state.expiredAt > 0 || !state.wikiRequired || state.wikiTried) return next()
     if (exec.name.startsWith('mcp__wiki__')) {
