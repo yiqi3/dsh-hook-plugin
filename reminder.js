@@ -253,7 +253,9 @@ export function installWikiFirstGate(ctx) {
       reason: (coding
         ? '编程模式先查知识库：若此前没有执行过知识图谱相关工具，先用 kb_context（理解功能、定位代码）或 kb_graph（调用链、依赖、改动影响面）查一次；已执行过且已知道本轮所需信息时不必重复调用。kb_project 只用于定位项目、不算完成，不要急着直接 grep 或大范围搜索：'
         : '首次操作前先用知识库：若此前没有执行过知识库工具，按当前任务自行选择合适的 kb_* 工具查一次；已执行过且已知道本轮所需信息时不必重复调用，不要急着直接 grep 或大范围搜索：')
-        + `理解代码/定位问题用 kb_context；查调用链、依赖或改动影响面用 kb_graph；确认项目或初始化用 kb_project（project_id 见仓库根的 .git/repo-wiki-project-id，读取该文件已放行）；看 Git 变更影响用 kb_changes；收尾用 kb_session_close；维护一致性用 kb_maintenance/其他。自己判断哪种能回答当前问题就用哪个，一次不够再换。没有 project_id 标识或当前不是 Git 仓库时，不要擅自 git init，先用 kb_project 的 action=list 查或向用户确认。这次的 ${exec.name} 已拦截。`,
+        + (coding
+          ? `理解代码/定位问题用 kb_context；查调用链、依赖或改动影响面用 kb_graph；看 Git 变更影响用 kb_changes；收尾用 kb_session_close；维护一致性用 kb_maintenance。编程模式下 kb_project 只用于定位项目、不算完成，本轮先调 kb_context 或 kb_graph；没有 project_id 标识时不要擅自 git init，向用户确认。这次的 ${exec.name} 已拦截。`
+          : `理解代码/定位问题用 kb_context；查调用链、依赖或改动影响面用 kb_graph；确认项目或初始化用 kb_project（project_id 见仓库根的 .git/repo-wiki-project-id，读取该文件已放行）；看 Git 变更影响用 kb_changes；收尾用 kb_session_close；维护一致性用 kb_maintenance/其他。自己判断哪种能回答当前问题就用哪个，一次不够再换。没有 project_id 标识或当前不是 Git 仓库时，不要擅自 git init，先用 kb_project 的 action=list 查或向用户确认。这次的 ${exec.name} 已拦截。`),
     }
   })
 }
