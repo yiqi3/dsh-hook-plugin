@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 
-const PROGRESS_LIMIT_CALLS = 10
+const PROGRESS_LIMIT_CALLS = 20
 const IDLE_LIMIT_MS = 5 * 60_000
 const HARD_LIMIT_MS = 20 * 60_000
 const IDLE_REASON = '本轮已连续 5 分钟没有进展，判定失败并中止'
@@ -10,7 +10,7 @@ const HARD_REASON = '本轮已超过 20 分钟总时限，判定失败并中止'
 
 /** Always-on gates enforced in hooks; not toggleable from the settings rule list. */
 export const GATES = [
-  { id: 'progress-calls', title: '连续 10 次工具调用没有可见文字就拦截', description: '主会话连续 10 次工具调用都没有给用户发出可见文字时，第 11 次工具调用直接拒绝，必须先发进度文字；发出文字后计数清零并继续当前任务；前 10 次命令会完整跑完，不打断。' },
+  { id: 'progress-calls', title: '连续 20 次工具调用没有可见文字就拦截', description: '主会话连续 20 次工具调用都没有给用户发出可见文字时，第 21 次工具调用直接拒绝，必须先发进度文字；发出文字后计数清零并继续当前任务；前 20 次命令会完整跑完，不打断。' },
   { id: 'deadline-idle', title: '5 分钟无进展判失败，有进展续期', description: '每条用户消息到达时开始计时；工具完成、模型推进或可见文字都算进展并续满 5 分钟。连续 5 分钟没有任何进展就判定失败并写入说明；有命令正在运行时不会判定，等命令跑完再算。' },
   { id: 'deadline-hard', title: '单条用户消息总硬顶 20 分钟', description: '无论进展如何，单条用户消息最多 20 分钟，到点判定失败并写入说明；同样不会打断正在运行的命令。主会话和所有子代理共用同一个计时。' },
   { id: 'subagent-pending', title: '子代理未完成不能提前收尾', description: '还有运行中的子代理时主会话想结束回合，会被送回提醒，要求等子代理完成并核实结果。' },
