@@ -15,7 +15,7 @@ export const GATES = [
   { id: 'deadline-hard', title: '单条用户消息总硬顶 20 分钟', description: '无论进展如何，单条用户消息最多 20 分钟，到点判定失败并写入说明；同样不会打断正在运行的命令。主会话和所有子代理共用同一个计时。' },
   { id: 'subagent-pending', title: '子代理未完成不能提前收尾', description: '还有运行中的子代理时主会话想结束回合，会被送回提醒，要求等子代理完成并核实结果。' },
   { id: 'subagent-cap', title: '同时最多 4 个子代理', description: 'profile 的 maxActiveSubagents 限制为 4；除非用户主动要求调高。' },
-  { id: 'wiki-first-call', title: '每轮首次操作前先查知识库', description: '每条用户消息开始的新一轮里，第一次调用非知识库工具前必须先用 wiki 的 kb_* 工具查一次；run_code、skill、ask_user_question、timeline_*、wiki 工具本身与读取 .git/repo-wiki-project-id 的 read 放行，子代理不拦。连续拦 3 次仍未调 kb_* 才兜底放行，避免死循环。' },
+  { id: 'wiki-first-call', title: '首次操作前先查知识库', description: '会话里第一次调用非知识库工具前必须先用 wiki 的 kb_* 工具查一次；编程模式下必须调用 kb_context 或 kb_graph（kb_project 只用于定位项目，不算完成）。执行过知识图谱工具且已知道当前所需信息后，后续轮次不必重复执行；需要新信息时再查一次。run_code、skill、ask_user_question、timeline_*、wiki 工具本身与读取 .git/repo-wiki-project-id 的 read 放行，子代理不拦。连续拦 3 次仍未调 kb_* 才兜底放行，避免死循环。' },
 ]
 
 /** Root-session id -> { lastVisibleAt, silentCalls, pendingResume, inFlight, deadlineAt, hardDeadlineAt, timer, expiredAt, expiredReason, lastUserId }. */
@@ -36,6 +36,17 @@ function idOf(target) {
 function isSubagent(agent) {
   const header = headerOf(agent)
   return Boolean(header && (header.origin === 'subagent' || header.delegationDepth > 0))
+}
+
+/** Resolve the agent's preset id the same way coding-guard does. */
+function presetOfAgent(ctx, agent) {
+  try {
+    const composed = service(ctx, 'agentPresets')?.composedPreset?.(agent.ctx)
+    if (composed !== undefined) return composed
+  } catch {
+    // fall back to the session header below
+  }
+  return headerOf(agent)?.agentPreset
 }
 
 function rootIdOf(ctx, agent) {
@@ -134,7 +145,6 @@ function startBudget(ctx, agent, idleMs, hardMs, messageId = '') {
   state.expiredReason = ''
   state.lastUserId = messageId
   state.wikiRequired = true
-  state.wikiTried = false
   state.wikiDenials = 0
   armDeadline(ctx, rootId, state)
 }
@@ -175,7 +185,7 @@ function cwdInGitWorkTree(ctx, exec) {
   const workingDirectory = service(ctx, 'workingDirectory')
   let cwd = ''
   try {
-    cwd = workingDirectory && typeof workingDirectory.get === 'function' ? workingDirectory.get(exec.agent) : process.cwd()
+    cwd = workingDirectory && typeof workingDirectory.get === 'function' ? workingDirectory.get(exec.agent.session) : process.cwd()
   } catch {
     cwd = process.cwd()
   }
@@ -218,8 +228,9 @@ export function installWikiFirstGate(ctx) {
     if (!cwdInGitWorkTree(ctx, exec)) return next()
     const state = stateOf(ctx, exec.agent)
     if (state.expiredAt > 0 || !state.wikiRequired || state.wikiTried) return next()
+    const coding = presetOfAgent(ctx, exec.agent) === 'coding'
     if (exec.name.startsWith('mcp__wiki__')) {
-      state.wikiTried = true
+      if (!coding || exec.name === 'mcp__wiki__kb_context' || exec.name === 'mcp__wiki__kb_graph') state.wikiTried = true
       return next()
     }
     if (wikiGateAllows(exec.name)) return next()
@@ -239,7 +250,10 @@ export function installWikiFirstGate(ctx) {
     state.wikiDenials += 1
     return {
       kind: 'deny',
-      reason: `每轮首次操作前先用知识库，由你按当前任务自行选择合适的 kb_* 工具，不要急着直接 grep 或大范围搜索：理解代码/定位问题用 kb_context；查调用链、依赖或改动影响面用 kb_graph；确认项目或初始化用 kb_project（project_id 见仓库根的 .git/repo-wiki-project-id，读取该文件已放行）；看 Git 变更影响用 kb_changes；收尾用 kb_session_close；维护一致性用 kb_maintenance/其他。自己判断哪种能回答当前问题就用哪个，一次不够再换。没有 project_id 标识或当前不是 Git 仓库时，不要擅自 git init，先用 kb_project 的 action=list 查或向用户确认。这次的 ${exec.name} 已拦截。`,
+      reason: (coding
+        ? '编程模式先查知识库：若此前没有执行过知识图谱相关工具，先用 kb_context（理解功能、定位代码）或 kb_graph（调用链、依赖、改动影响面）查一次；已执行过且已知道本轮所需信息时不必重复调用。kb_project 只用于定位项目、不算完成，不要急着直接 grep 或大范围搜索：'
+        : '首次操作前先用知识库：若此前没有执行过知识库工具，按当前任务自行选择合适的 kb_* 工具查一次；已执行过且已知道本轮所需信息时不必重复调用，不要急着直接 grep 或大范围搜索：')
+        + `理解代码/定位问题用 kb_context；查调用链、依赖或改动影响面用 kb_graph；确认项目或初始化用 kb_project（project_id 见仓库根的 .git/repo-wiki-project-id，读取该文件已放行）；看 Git 变更影响用 kb_changes；收尾用 kb_session_close；维护一致性用 kb_maintenance/其他。自己判断哪种能回答当前问题就用哪个，一次不够再换。没有 project_id 标识或当前不是 Git 仓库时，不要擅自 git init，先用 kb_project 的 action=list 查或向用户确认。这次的 ${exec.name} 已拦截。`,
     }
   })
 }
