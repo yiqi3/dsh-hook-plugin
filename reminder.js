@@ -17,7 +17,7 @@ export const GATES = [
   { id: 'deadline-hard', title: '单条用户消息总硬顶 20 分钟', description: '无论进展如何，单条用户消息最多 20 分钟，到点判定失败并写入说明；同样不会打断正在运行的命令。主会话和所有子代理共用同一个计时。' },
   { id: 'subagent-pending', title: '子代理未完成不能提前收尾', description: '还有运行中的子代理时主会话想结束回合，会被送回提醒，要求等子代理完成并核实结果。' },
   { id: 'subagent-cap', title: '同时最多 4 个子代理', description: 'profile 的 maxActiveSubagents 限制为 4；除非用户主动要求调高。' },
-  { id: 'wiki-first-call', title: '首次操作前先查知识库', description: '会话里第一次涉及代码的操作前必须先用 wiki 的 kb_* 工具查一次；编程模式下必须调用 kb_context 或 kb_graph（kb_project 只用于定位项目，不算完成）。查过一次后整个会话复用，不随轮次重置；需要新信息时再查一次。run_code、skill、ask_user_question、timeline_*、wiki 工具本身、读取 .git/repo-wiki-project-id 与文档/配置/规则/技能类文件的读写放行，子代理不拦。仓库没有 .git/repo-wiki-project-id 标识时不要求查库；连续拦 3 次仍未调 kb_* 才兜底放行，避免死循环。' },
+  { id: 'wiki-first-call', title: '首次操作前先查知识库', description: '会话里第一次涉及代码的操作前必须先用 wiki 的 kb_* 工具查一次；编程模式下必须调用 kb_context 或 kb_graph（kb_project 只用于定位项目，不算完成）。查过一次后整个会话复用，不随轮次重置；需要新信息时再查一次。run_code、skill、ask_user_question、timeline_*、wiki 工具本身、读取 .git/repo-wiki-project-id 与文档/配置/规则/技能类文件的读写放行，子代理不拦。仓库没有 .git/repo-wiki-project-id 标识时不要求查库；连续拦截后允许回到源码继续，避免死循环。' },
 ]
 
 /** Root-session id -> { lastVisibleAt, silentCalls, pendingResume, inFlight, deadlineAt, hardDeadlineAt, timer, expiredAt, expiredReason, lastUserId }. */
@@ -206,7 +206,7 @@ function execCwd(ctx, exec) {
   return cwd
 }
 
-/** 当前目录是否已在 Git 仓库内；无仓库时先让 git-init-missing 规则强制初始化，不拦成查知识库。 */
+/** 当前目录是否已在 Git 工作树内；无仓库时不强制查询知识库。 */
 function cwdInGitWorkTree(ctx, exec) {
   const result = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: execCwd(ctx, exec), encoding: 'utf8', timeout: 2000 })
   return result.status === 0 && result.stdout.trim() === 'true'
@@ -300,8 +300,8 @@ export function installWikiFirstGate(ctx) {
       return next()
     }
     // PTC 下 kb_* 是程序内绑定的工具，顶层工具列表里不一定看得到；
-    // 连续拦 3 次仍没调就放行，避免死锁，但不会拦一次就放行。
-    if (wiki.denials >= 3) {
+    // 提示一次后放行，避免工具不可用时反复拦截。
+    if (wiki.denials >= 1) {
       wiki.tried = true
       return next()
     }
@@ -411,7 +411,7 @@ export function installProgressGate(ctx, progressLimitCalls = PROGRESS_LIMIT_CAL
       state.pendingResume = true
       return {
         kind: 'deny',
-        reason: `你已经连续 ${state.silentCalls} 次工具调用没有给用户发出可见文字回复了，这次工具调用被拦截。现在必须先输出一条给用户看的文字消息（说明正在做什么、已经查到什么、下一步做什么），发完后立刻继续当前任务，不用等用户回复；发出文字后计数清零、工具恢复。`,
+        reason: `已连续 ${state.silentCalls} 次调用工具。请简短告知用户当前进展，然后继续任务，无需等待回复。`,
       }
     }
     state.pendingResume = false

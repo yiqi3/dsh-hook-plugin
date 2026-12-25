@@ -103,9 +103,8 @@ export function apply(ctx) {
   ctx.on('tools/pre-execute', async (exec, next) => {
     const { rules } = currentRules()
     if (rules.length === 0) return next()
-    const hit = evaluateRules(rules, exec, resolveCwd(ctx, exec))
+    const hit = evaluateRules(rules.filter(rule => enabled[rule.id] !== false), exec, resolveCwd(ctx, exec))
     if (hit === null) return next()
-    if (enabled[hit.rule.id] === false) return next()
     record(hit.rule, exec, hit.reason)
     const decision = { kind: hit.rule.action, reason: hit.reason }
     if (hit.rule.action === 'ask') decision.displayReason = { en: 'Rule guard: user confirmation required.', zh: hit.reason }
@@ -172,7 +171,7 @@ export function apply(ctx) {
         const command = body && typeof body.command === 'string' ? body.command : ''
         if (!command.trim()) { sendJson(response, 400, { error: '请填写要测试的命令' }); return }
         const cwd = body && typeof body.cwd === 'string' && body.cwd.startsWith('/') ? body.cwd : resolveCwd(ctx, { arguments: {} })
-        const hit = evaluateRules(currentRules().rules, { name: tool, arguments: { command, workdir: cwd } }, cwd)
+        const hit = evaluateRules(currentRules().rules.filter(rule => enabled[rule.id] !== false), { name: tool, arguments: { command, workdir: cwd } }, cwd)
         if (hit === null) { sendJson(response, 200, { blocked: false }); return }
         sendJson(response, 200, { blocked: true, id: hit.rule.id, title: hit.rule.title, action: hit.rule.action, reason: hit.reason })
       },

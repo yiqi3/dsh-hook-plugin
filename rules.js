@@ -12,11 +12,11 @@ export const DEFAULT_RULES = {
   rules: [
     {
       id: 'git-init-missing',
-      title: '无 Git 仓库时必须先初始化',
-      description: '当前工作目录不在 Git 仓库内时，除 git init 外的命令全部拒绝，迫使先初始化仓库。',
-      action: 'deny',
-      match: { tool: ['bash', 'pwsh', 'write', 'edit', 'apply_patch'], cwdInGitRepo: false, commandNotRegex: '(?:^|[;&|]\\s*)git\\s+init\\b' },
-      reason: '当前目录还没有 Git 仓库：先执行 git init 初始化仓库，初始化完成前其他命令都会被拒绝；初始化后再继续任务。',
+      title: '初始化 Git 前确认',
+      description: '无仓库时只拦截 git init，其他操作正常进行。',
+      action: 'ask',
+      match: { tool: ['bash', 'pwsh'], cwdInGitRepo: false, commandRegex: '(?:^|[;&|]\\s*)git\\s+init\\b' },
+      reason: '当前目录没有 Git 仓库。初始化会创建仓库，请先确认用户授权。',
     },
     {
       id: 'git-init-present',
@@ -56,7 +56,7 @@ export const DEFAULT_RULES = {
       description: 'Go 项目里执行重启类命令（restart/reload/try-restart）时直接拒绝；停止进程（stop/kill）不受这条限制。',
       action: 'deny',
       match: { tool: ['bash', 'pwsh'], commandRegex: '(?:^|[;&|]\\s*)(?:sudo\\s+)?(?:[\\w./-]*/)?restart(?:\\.sh)?(?:\\s|$)|\\b(?:systemctl|service|supervisorctl|pm2|docker)\\s+[^;&|]*\\b(?:restart|reload|try-restart)\\b', cwdHasFile: 'go.mod' },
-      reason: 'Go 项目不能重启进程：重启由用户在宝塔手动操作。可以只做 go build 编译替换；用户要求停止某个进程时可执行 systemctl stop / supervisorctl stop / kill 指定进程。请只编译并告诉用户去宝塔重启。',
+      reason: 'Go 项目禁止自动重启服务。可继续编译和更新产物，重启由用户在宝塔操作。',
     },
     {
       id: 'no-env-file',
@@ -64,7 +64,7 @@ export const DEFAULT_RULES = {
       description: '用 write/edit 写 .env 或 .env.* 文件时直接拒绝（.env.example 除外）。',
       action: 'deny',
       match: { tool: ['write', 'edit'], argumentsRegex: '"file_path":"[^"]*[.]env(?:[.][^"]*)?"', argumentsNotRegex: '"file_path":"[^"]*[.]env[.]example"' },
-      reason: '不用 .env 文件：配置写在代码内的配置模块里，密钥不进仓库。请改用配置模块，或把说明写进文档。',
+      reason: '不用 .env 文件。配置入口集中管理，密钥从环境变量或仓库外的受限配置读取。',
     },
     {
       id: 'no-cdn',

@@ -63,11 +63,11 @@
     },
     {
       "id": "git-init-missing",
-      "title": "无 Git 仓库时必须先初始化",
-      "description": "当前工作目录不在 Git 仓库内时，除 git init 外的命令全部拒绝。",
-      "action": "deny",
-      "match": { "tool": ["bash", "pwsh", "write", "edit", "apply_patch"], "cwdInGitRepo": false, "commandNotRegex": "(?:^|[;&|]\\s*)git\\s+init\\b" },
-      "reason": "当前目录还没有 Git 仓库：先执行 git init，初始化完成前其他命令都会被拒绝。"
+      "title": "初始化 Git 前确认",
+      "description": "无仓库时只拦截 git init。",
+      "action": "ask",
+      "match": { "tool": ["bash", "pwsh"], "cwdInGitRepo": false, "commandRegex": "(?:^|[;&|]\\s*)git\\s+init\\b" },
+      "reason": "初始化会创建仓库，请先确认用户授权。"
     },
     {
       "id": "no-rm-root",

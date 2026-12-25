@@ -41,7 +41,7 @@ DSH 插件：在工具调用执行前按规则拦截。内置 17 条默认规则
 
 | 来源 | 钩子硬拦截 | 脚本检查 | 只能靠模型/skill 判断 |
 |---|---|---|---|
-| AGENTS.md | 无仓库强制初始化/有仓库禁止 git init、chown 范围、Go 不重启、连续 20 次无文字进度、5 分钟无进展 / 20 分钟硬顶、子代理收尾、首次涉及代码前先查知识库 | — | 先结论后依据、最小可用版本、先找后写 |
+| AGENTS.md | 初始化 Git 前确认/已有仓库禁止重复初始化、chown 范围、Go 不重启、连续 20 次无文字进度、5 分钟无进展 / 20 分钟硬顶、子代理收尾、首次涉及代码前先查知识库 | — | 先结论后依据、最小可用版本、先找后写 |
 | code-review | --no-verify、仓库根、强推、reset --hard/clean -f | pre-commit-check.sh、check-code-gate.sh | 测试是否真跑过、三项证据是否齐全 |
 | security | .env、弱密码哈希、弱加密、chmod 777、远程脚本管道、密钥写入 | 安全线索提示 | 注入、越权、CSRF、上传语义、错误泄露 |
 | crypto-conventions | AES-ECB/CBC、createCipher | — | AAD、nonce、签名防重放、密钥分层、轮换 |
