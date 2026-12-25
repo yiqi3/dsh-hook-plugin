@@ -1,6 +1,8 @@
 /** Progress and deadline gates: silent tool calls need visible text, and each user message gets a renewable idle budget with a hard cap. */
 import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { extname, isAbsolute, resolve } from 'node:path'
 
 const PROGRESS_LIMIT_CALLS = 20
 const IDLE_LIMIT_MS = 5 * 60_000
@@ -15,11 +17,13 @@ export const GATES = [
   { id: 'deadline-hard', title: '单条用户消息总硬顶 20 分钟', description: '无论进展如何，单条用户消息最多 20 分钟，到点判定失败并写入说明；同样不会打断正在运行的命令。主会话和所有子代理共用同一个计时。' },
   { id: 'subagent-pending', title: '子代理未完成不能提前收尾', description: '还有运行中的子代理时主会话想结束回合，会被送回提醒，要求等子代理完成并核实结果。' },
   { id: 'subagent-cap', title: '同时最多 4 个子代理', description: 'profile 的 maxActiveSubagents 限制为 4；除非用户主动要求调高。' },
-  { id: 'wiki-first-call', title: '首次操作前先查知识库', description: '会话里第一次调用非知识库工具前必须先用 wiki 的 kb_* 工具查一次；编程模式下必须调用 kb_context 或 kb_graph（kb_project 只用于定位项目，不算完成）。执行过知识图谱工具且已知道当前所需信息后，后续轮次不必重复执行；需要新信息时再查一次。run_code、skill、ask_user_question、timeline_*、wiki 工具本身与读取 .git/repo-wiki-project-id 的 read 放行，子代理不拦。连续拦 3 次仍未调 kb_* 才兜底放行，避免死循环。' },
+  { id: 'wiki-first-call', title: '首次操作前先查知识库', description: '会话里第一次涉及代码的操作前必须先用 wiki 的 kb_* 工具查一次；编程模式下必须调用 kb_context 或 kb_graph（kb_project 只用于定位项目，不算完成）。查过一次后整个会话复用，不随轮次重置；需要新信息时再查一次。run_code、skill、ask_user_question、timeline_*、wiki 工具本身、读取 .git/repo-wiki-project-id 与文档/配置/规则/技能类文件的读写放行，子代理不拦。仓库没有 .git/repo-wiki-project-id 标识时不要求查库；连续拦 3 次仍未调 kb_* 才兜底放行，避免死循环。' },
 ]
 
 /** Root-session id -> { lastVisibleAt, silentCalls, pendingResume, inFlight, deadlineAt, hardDeadlineAt, timer, expiredAt, expiredReason, lastUserId }. */
 const budgets = new Map()
+/** Root-session id -> { tried, denials }：知识库首查状态按会话保留，不随 turn/end 重置。 */
+const wikiStates = new Map()
 
 function service(ctx, name) {
   return (typeof ctx.get === 'function' ? ctx.get(name) : undefined) ?? ctx[name]
@@ -66,7 +70,7 @@ function rootIdOf(ctx, agent) {
 }
 
 function newState() {
-  return { lastVisibleAt: Date.now(), silentCalls: 0, pendingResume: false, inFlight: 0, deadlineAt: 0, hardDeadlineAt: 0, timer: undefined, expiredAt: 0, expiredReason: '', lastUserId: '', wikiRequired: true, wikiTried: false, wikiDenials: 0 }
+  return { lastVisibleAt: Date.now(), silentCalls: 0, pendingResume: false, inFlight: 0, deadlineAt: 0, hardDeadlineAt: 0, timer: undefined, expiredAt: 0, expiredReason: '', lastUserId: '' }
 }
 
 function stateOf(ctx, agent) {
@@ -75,6 +79,16 @@ function stateOf(ctx, agent) {
   if (state === undefined) {
     state = newState()
     budgets.set(rootId, state)
+  }
+  return state
+}
+
+function wikiStateOf(ctx, agent) {
+  const rootId = rootIdOf(ctx, agent)
+  let state = wikiStates.get(rootId)
+  if (state === undefined) {
+    state = { tried: false, denials: 0 }
+    wikiStates.set(rootId, state)
   }
   return state
 }
@@ -144,8 +158,6 @@ function startBudget(ctx, agent, idleMs, hardMs, messageId = '') {
   state.expiredAt = 0
   state.expiredReason = ''
   state.lastUserId = messageId
-  state.wikiRequired = true
-  state.wikiDenials = 0
   armDeadline(ctx, rootId, state)
 }
 
@@ -180,19 +192,34 @@ function isWikiMarkerRead(exec) {
   return filePath.split('/').pop() === 'repo-wiki-project-id' && (filePath.startsWith('.git/') || filePath.includes('/.git/'))
 }
 
-/** 当前目录是否已在 Git 仓库内；无仓库时先让 git-init-missing 规则强制初始化，不拦成查知识库。 */
-function cwdInGitWorkTree(ctx, exec) {
-  const workingDirectory = service(ctx, 'workingDirectory')
+/** 本次工具调用实际使用的目录：优先工具参数里的绝对 workdir，否则会话工作目录。 */
+function execCwd(ctx, exec) {
   let cwd = ''
   try {
+    const workingDirectory = service(ctx, 'workingDirectory')
     cwd = workingDirectory && typeof workingDirectory.get === 'function' ? workingDirectory.get(exec.agent.session) : process.cwd()
   } catch {
     cwd = process.cwd()
   }
   if (exec.arguments && typeof exec.arguments === 'object' && typeof exec.arguments.workdir === 'string' && exec.arguments.workdir.startsWith('/')) cwd = exec.arguments.workdir
   if (typeof cwd !== 'string' || cwd === '') cwd = process.cwd()
-  const result = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd, encoding: 'utf8', timeout: 2000 })
+  return cwd
+}
+
+/** 当前目录是否已在 Git 仓库内；无仓库时先让 git-init-missing 规则强制初始化，不拦成查知识库。 */
+function cwdInGitWorkTree(ctx, exec) {
+  const result = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: execCwd(ctx, exec), encoding: 'utf8', timeout: 2000 })
   return result.status === 0 && result.stdout.trim() === 'true'
+}
+
+/** 仓库是否已登记知识库项目标识（.git/repo-wiki-project-id）；未登记不要求查库。 */
+function repoHasWikiProjectId(ctx, exec) {
+  const cwd = execCwd(ctx, exec)
+  const result = spawnSync('git', ['rev-parse', '--git-path', 'repo-wiki-project-id'], { cwd, encoding: 'utf8', timeout: 2000 })
+  if (result.status !== 0) return false
+  const found = result.stdout.trim()
+  if (found === '') return false
+  return existsSync(isAbsolute(found) ? found : resolve(cwd, found))
 }
 
 /** wiki 知识库 MCP 是否可用：没有配置或未连接时放行，避免提示模型去调不存在的工具。 */
@@ -221,41 +248,72 @@ function wikiToolsAvailable(ctx, agent) {
   return Boolean(wiki && wiki.status && wiki.status.state === 'connected')
 }
 
-/** 安装「每轮首次操作前先用知识库」闸门：根调用与 PTC 内部调用都检查，子代理不拦。 */
+const NON_CODE_EXTENSIONS = new Set(['.md', '.markdown', '.txt', '.rst', '.yml', '.yaml', '.toml', '.ini', '.conf'])
+
+/** 文档、规则、技能等非代码文件路径判定。 */
+function isNonCodePath(raw) {
+  if (typeof raw !== 'string' || raw.trim() === '') return false
+  const filePath = raw.replace(/\\/g, '/')
+  const base = filePath.split('/').pop() || ''
+  if (/\.rules\.json$|^rules(?:\.template)?\.json$/i.test(base)) return true
+  if (filePath.includes('/skills/') || filePath.startsWith('skills/')) return true
+  return NON_CODE_EXTENSIONS.has(extname(base).toLowerCase())
+}
+
+/** 读写/补丁目标都是非代码文件时放行，不强制先查知识库。 */
+function isNonCodeFileOp(exec) {
+  const args = exec.arguments
+  if (exec.name === 'apply_patch') {
+    const patch = args && typeof args === 'object' ? args.patch ?? args.input ?? '' : ''
+    if (typeof patch !== 'string' || patch.trim() === '') return false
+    const files = [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(match => match[1].trim())
+    return files.length > 0 && files.every(isNonCodePath)
+  }
+  if (!['read', 'write', 'edit'].includes(exec.name)) return false
+  return Boolean(args && typeof args === 'object' && isNonCodePath(args.file_path))
+}
+
+/** 安装「首次涉及代码前先用知识库」闸门：根调用与 PTC 内部调用都检查，子代理不拦。 */
 export function installWikiFirstGate(ctx) {
   ctx.on('tools/pre-execute', async (exec, next) => {
     if (!exec.agent || isSubagent(exec.agent)) return next()
+    if (stateOf(ctx, exec.agent).expiredAt > 0) return next()
+    const wiki = wikiStateOf(ctx, exec.agent)
+    if (wiki.tried) return next()
     if (!cwdInGitWorkTree(ctx, exec)) return next()
-    const state = stateOf(ctx, exec.agent)
-    if (state.expiredAt > 0 || !state.wikiRequired || state.wikiTried) return next()
     const coding = presetOfAgent(ctx, exec.agent) === 'coding'
     if (exec.name.startsWith('mcp__wiki__')) {
-      if (!coding || exec.name === 'mcp__wiki__kb_context' || exec.name === 'mcp__wiki__kb_graph') state.wikiTried = true
+      if (!coding || exec.name === 'mcp__wiki__kb_context' || exec.name === 'mcp__wiki__kb_graph') wiki.tried = true
       return next()
     }
     if (wikiGateAllows(exec.name)) return next()
     // 读 .git/repo-wiki-project-id 是下一步调 kb_context 的准备，放行但不标记已查。
     if (isWikiMarkerRead(exec)) return next()
+    if (isNonCodeFileOp(exec)) return next()
+    if (!repoHasWikiProjectId(ctx, exec)) {
+      wiki.tried = true
+      return next()
+    }
     // 知识库不可用时直接放行；可用时必须真调过 kb_* 才放行。
     if (!wikiToolsAvailable(ctx, exec.agent)) {
-      state.wikiTried = true
+      wiki.tried = true
       return next()
     }
     // PTC 下 kb_* 是程序内绑定的工具，顶层工具列表里不一定看得到；
     // 连续拦 3 次仍没调就放行，避免死锁，但不会拦一次就放行。
-    if (state.wikiDenials >= 3) {
-      state.wikiTried = true
+    if (wiki.denials >= 3) {
+      wiki.tried = true
       return next()
     }
-    state.wikiDenials += 1
+    wiki.denials += 1
     return {
       kind: 'deny',
       reason: (coding
-        ? '编程模式先查知识库：若此前没有执行过知识图谱相关工具，先用 kb_context（理解功能、定位代码）或 kb_graph（调用链、依赖、改动影响面）查一次；已执行过且已知道本轮所需信息时不必重复调用。kb_project 只用于定位项目、不算完成，不要急着直接 grep 或大范围搜索：'
-        : '首次操作前先用知识库：若此前没有执行过知识库工具，按当前任务自行选择合适的 kb_* 工具查一次；已执行过且已知道本轮所需信息时不必重复调用，不要急着直接 grep 或大范围搜索：')
+        ? '编程模式先查知识库：首次涉及代码前先用 kb_context（理解功能、定位代码）或 kb_graph（调用链、依赖、改动影响面）查一次；本会话查过且已知所需信息后不必再调，文档/配置/规则/技能类改动不需要查。不要急着直接 grep 或大范围搜索：'
+        : '首次操作前先用知识库：按当前任务自行选择合适的 kb_* 工具查一次；本会话查过且已知所需信息后不必再调，文档/配置/规则/技能类改动不需要查，不要急着直接 grep 或大范围搜索：')
         + (coding
-          ? `理解代码/定位问题用 kb_context；查调用链、依赖或改动影响面用 kb_graph；看 Git 变更影响用 kb_changes；收尾用 kb_session_close；维护一致性用 kb_maintenance。编程模式下 kb_project 只用于定位项目、不算完成，本轮先调 kb_context 或 kb_graph；没有 project_id 标识时不要擅自 git init，向用户确认。这次的 ${exec.name} 已拦截。`
-          : `理解代码/定位问题用 kb_context；查调用链、依赖或改动影响面用 kb_graph；确认项目或初始化用 kb_project（project_id 见仓库根的 .git/repo-wiki-project-id，读取该文件已放行）；看 Git 变更影响用 kb_changes；收尾用 kb_session_close；维护一致性用 kb_maintenance/其他。自己判断哪种能回答当前问题就用哪个，一次不够再换。没有 project_id 标识或当前不是 Git 仓库时，不要擅自 git init，先用 kb_project 的 action=list 查或向用户确认。这次的 ${exec.name} 已拦截。`),
+          ? `理解代码/定位问题用 kb_context；查调用链、依赖或改动影响面用 kb_graph；看 Git 变更影响用 kb_changes；收尾用 kb_session_close；维护一致性用 kb_maintenance。本次 ${exec.name} 已拦截。`
+          : `理解代码/定位问题用 kb_context；查调用链、依赖或改动影响面用 kb_graph；确认项目或初始化用 kb_project（project_id 见仓库根的 .git/repo-wiki-project-id，读取该文件已放行）；看 Git 变更影响用 kb_changes；收尾用 kb_session_close；维护一致性用 kb_maintenance/其他。自己判断哪种能回答当前问题就用哪个，一次不够再换。本次 ${exec.name} 已拦截。`),
     }
   })
 }

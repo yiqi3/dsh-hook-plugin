@@ -33,7 +33,7 @@ DSH 插件：在工具调用执行前按规则拦截。内置 17 条默认规则
 - **20 分钟总硬顶**：单条用户消息最多 20 分钟，有进展也不能超过，到点判定失败并写入说明，同样不会打断正在运行的命令。
 - **不能提前收尾**：主会话在还有子代理运行时试图结束回合，会被送回一条提醒，要求等子代理完成并核实。
 - **子代理上限**：同时最多 4 个（除非用户在 profile 配置里主动调高）。
-- **首次操作前先查知识库**：会话里第一次调用非知识库工具前必须先用 wiki 的 `kb_*` 工具查一次；编程模式下必须调用 `kb_context` 或 `kb_graph`（`kb_project` 只用于定位项目、不算完成）。执行过知识图谱工具且已知道当前所需信息后，后续轮次不必重复执行，需要新信息时再查；`run_code`、`skill`、`ask_user_question`、`timeline_*`、wiki 工具本身与读取 `.git/repo-wiki-project-id` 的 `read` 放行，子代理不拦。根调用和 PTC 程序内的嵌套调用都检查；必须真调过 `kb_*` 才放行（连续拦 3 次仍未调才兜底放行，避免死锁）。`mcpManager` 中名为 `wiki` 的 MCP 服务未配置或未连接时直接放行，不拦截；当前目录不在 Git 仓库内时放行，由无仓库规则要求先 `git init`；仓库没有标识时不要求 `git init`，按提示用 `kb_project` 的 `action=list` 查或问用户。
+- **首次涉及代码前先查知识库**：会话里第一次涉及代码的操作前必须先用 wiki 的 `kb_*` 工具查一次；编程模式下必须调用 `kb_context` 或 `kb_graph`（`kb_project` 只用于定位项目、不算完成）。查过一次后整个会话复用，不随轮次重置；需要新信息时再查；读写文档/配置/规则/技能类文件直接放行；`run_code`、`skill`、`ask_user_question`、`timeline_*`、wiki 工具本身与读取 `.git/repo-wiki-project-id` 的 `read` 放行，子代理不拦。根调用和 PTC 程序内的嵌套调用都检查；必须真调过 `kb_*` 才放行（连续拦 3 次仍未调才兜底放行，避免死锁）。`mcpManager` 中名为 `wiki` 的 MCP 服务未配置或未连接时直接放行，不拦截；当前目录不在 Git 仓库内时放行，由无仓库规则要求先 `git init`；仓库没有 `.git/repo-wiki-project-id` 标识时直接放行，不要求查库。
 
 ## 与 skill / AGENTS.md 的对应
 
@@ -41,7 +41,7 @@ DSH 插件：在工具调用执行前按规则拦截。内置 17 条默认规则
 
 | 来源 | 钩子硬拦截 | 脚本检查 | 只能靠模型/skill 判断 |
 |---|---|---|---|
-| AGENTS.md | 无仓库强制初始化/有仓库禁止 git init、chown 范围、Go 不重启、连续 20 次无文字进度、5 分钟无进展 / 20 分钟硬顶、子代理收尾、每轮首次操作前先查知识库 | — | 先结论后依据、最小可用版本、先找后写 |
+| AGENTS.md | 无仓库强制初始化/有仓库禁止 git init、chown 范围、Go 不重启、连续 20 次无文字进度、5 分钟无进展 / 20 分钟硬顶、子代理收尾、首次涉及代码前先查知识库 | — | 先结论后依据、最小可用版本、先找后写 |
 | code-review | --no-verify、仓库根、强推、reset --hard/clean -f | pre-commit-check.sh、check-code-gate.sh | 测试是否真跑过、三项证据是否齐全 |
 | security | .env、弱密码哈希、弱加密、chmod 777、远程脚本管道、密钥写入 | 安全线索提示 | 注入、越权、CSRF、上传语义、错误泄露 |
 | crypto-conventions | AES-ECB/CBC、createCipher | — | AAD、nonce、签名防重放、密钥分层、轮换 |
@@ -74,7 +74,7 @@ npm publish --registry https://registry.npmjs.org --access public --tag latest
 
 ## 规则文件
 
-- 仓库自带 `rules.template.json`（就是内置 16 条默认规则）；首次启动也会自动生成 `~/.dsh/rule-guard.rules.json`，可直接编辑，保存即时生效。
+- 仓库自带 `rules.template.json`（就是内置 17 条默认规则）；首次启动也会自动生成 `~/.dsh/rule-guard.rules.json`，可直接编辑，保存即时生效。
 - 想自己改规则：复制或替换 `rules.template.json` 里的内容到 `~/.dsh/rule-guard.rules.json`，或在设置页里编辑 JSON 保存。
 - 规则开关存在 `~/.dsh/rule-guard.json`。
 - 规则格式说明见 `docs/AUTHORING.md`；自检：`node scripts/validate-rules.mjs ~/.dsh/rule-guard.rules.json`。
